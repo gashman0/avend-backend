@@ -1,9 +1,6 @@
+
 import Wallet from "../../models/wallet-model.js";
-import Transaction from "../../models/transactions-model.js";
-
-
-// import walletModel from "../../models/wallet-model.js";
-// import transactionModel from "../../models/transaction-model.js";
+import Deposit from "../../models/deposit-model.js";
 
 export const getWallet = async (req, res) => {
   try {
@@ -21,26 +18,36 @@ export const getWallet = async (req, res) => {
       }
     );
 
-    const recentDeposits = await Transaction
-      .find({
-        user: req.user.id,
-        type: "deposit",
-      })
+    // Retrieve the user's five most recent deposit submissions.
+    const deposits = await Deposit.find({
+      user: req.user.id,
+    })
       .sort({ createdAt: -1 })
       .limit(5)
       .select(
-        "transactionId asset amount amountUSD status createdAt"
+        "depositId asset amount amountUSD status createdAt txHash"
       )
       .lean();
 
-    res.json({
+    const recentDeposits = deposits.map((deposit) => ({
+      _id: deposit._id,
+      transactionId: deposit.depositId,
+      asset: deposit.asset,
+      amount: deposit.amount,
+      amountUSD: deposit.amountUSD,
+      status: deposit.status,
+      createdAt: deposit.createdAt,
+      txHash: deposit.txHash,
+    }));
+
+    return res.status(200).json({
       wallet,
       recentDeposits,
     });
   } catch (error) {
     console.error("Get wallet error:", error);
 
-    res.status(500).json({
+    return res.status(500).json({
       message: "Internal server error",
     });
   }
