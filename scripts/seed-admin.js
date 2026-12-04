@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import Admin from "../models/admin-model.js";
 
+
 const seedAdmin = async () => {
   try {
     const mongoUri = process.env.MONGO_URI;
