@@ -10,6 +10,9 @@ import { getWallet } from "../../controllers/user/wallet-controller.js";
 import { getInvestmentPlans } from "../../controllers/user/investment-plan-controller.js";
 import { getUserInvestments } from "../../controllers/user/investment-controller.js";
 import { getUserTransactions } from "../../controllers/user/transaction-controller.js";
+import { getDepositWallets } from "../../controllers/user/deposit-wallet-controller.js";
+import { submitDepositConfirmation } from "../../controllers/user/user-deposit-controller.js";
+import { uploadDepositScreenshot, validateDepositScreenshot } from "../../middleware/upload-middleware.js"
 
 
 const authRouter = express.Router();
@@ -26,6 +29,10 @@ authRouter.get('/wallet', protectUser, getWallet);
 authRouter.get('/investment-plans', protectUser, getInvestmentPlans);
 authRouter.get('/investments', protectUser, getUserInvestments);
 authRouter.get('/transactions', protectUser, getUserTransactions);
+authRouter.get('/deposit-wallets', protectUser, getDepositWallets);
+
+authRouter.post('/deposit/confirm', protectUser, uploadDepositScreenshot, validateDepositScreenshot, submitDepositConfirmation);
+
 
 
 
