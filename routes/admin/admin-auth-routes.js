@@ -4,7 +4,8 @@ import { adminLogin } from "../../controllers/admin-auth/admin-login-controller.
 import { adminRefresh } from "../../controllers/admin-auth/admin-reshresh-controller.js";
 import { adminLogout } from "../../controllers/admin-auth/admin-logout-controller.js";
 import { getAdmin } from "../../controllers/admin-auth/admin.js";
-import { getAllDeposits, getDepositById, approveDeposit, rejectDeposit } from "../../controllers/user/deposit-controller.js";
+import { getAllDeposits, getDepositById, approveDeposit, rejectDeposit } from "../../controllers/admin/deposit-controller.js";
+import { getAdminDashboard } from "../../controllers/admin/dashboard-controller.js";
 
 
 const adminAuthRouter = express.Router();
@@ -21,5 +22,6 @@ adminAuthRouter.get('/deposits/:id', protectAdmin, getDepositById);
 adminAuthRouter.get('/deposits/:id/approve', protectAdmin, approveDeposit);
 adminAuthRouter.get('/deposits/:id/reject', protectAdmin, rejectDeposit);
 
+adminAuthRouter.get('/dashboard', protectAdmin, getAdminDashboard);
 
 export default adminAuthRouter;
