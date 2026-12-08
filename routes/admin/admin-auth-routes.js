@@ -9,6 +9,7 @@ import { getAdminDashboard } from "../../controllers/admin/dashboard-controller.
 import { getAdminUsers } from "../../controllers/admin/users-controller.js";
 
 
+
 const adminAuthRouter = express.Router();
 
 adminAuthRouter.post('/login', adminLogin);
@@ -25,5 +26,7 @@ adminAuthRouter.patch('/deposits/:id/reject', protectAdmin, rejectDeposit);
 
 adminAuthRouter.get('/dashboard', protectAdmin, getAdminDashboard);
 adminAuthRouter.get('/users', protectAdmin, getAdminUsers);
+
+
 
 export default adminAuthRouter;

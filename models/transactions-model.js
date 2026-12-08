@@ -32,14 +32,12 @@ const transactionSchema = new mongoose.Schema(
 
     asset: {
       type: String,
-      required: true,
       enum: ["BTC", "ETH", "USDT", "BNB", "SOL"],
     },
 
     // Amount in the selected cryptocurrency
     amount: {
       type: Number,
-      required: true,
       min: 0,
     },
 
