@@ -8,18 +8,18 @@ const cloudinaryConfig = {
 
 cloudinary.config(cloudinaryConfig);
 
-console.log("========== CLOUDINARY CONFIGURATION ==========");
-console.log({
-  cloudName: cloudinaryConfig.cloud_name,
-  apiKeyConfigured: !!cloudinaryConfig.api_key,
-  apiSecretConfigured: !!cloudinaryConfig.api_secret,
-});
-console.log("===============================================");
+// console.log("========== CLOUDINARY CONFIGURATION ==========");
+// console.log({
+//   cloudName: cloudinaryConfig.cloud_name,
+//   apiKeyConfigured: !!cloudinaryConfig.api_key,
+//   apiSecretConfigured: !!cloudinaryConfig.api_secret,
+// });
+// console.log("===============================================");
 
 cloudinary.api
   .ping()
   .then((result) => {
-    console.log("Cloudinary authentication test:", result);
+    // console.log("Cloudinary authentication test:", result);
   })
   .catch((error) => {
     console.error("Cloudinary authentication test failed:", {
