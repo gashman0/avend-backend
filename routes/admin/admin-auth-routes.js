@@ -19,8 +19,8 @@ adminAuthRouter.get('/me', protectAdmin, getAdmin);
 
 adminAuthRouter.get('/deposits', protectAdmin, getAllDeposits);
 adminAuthRouter.get('/deposits/:id', protectAdmin, getDepositById);
-adminAuthRouter.get('/deposits/:id/approve', protectAdmin, approveDeposit);
-adminAuthRouter.get('/deposits/:id/reject', protectAdmin, rejectDeposit);
+adminAuthRouter.patch('/deposits/:id/approve', protectAdmin, approveDeposit);
+adminAuthRouter.patch('/deposits/:id/reject', protectAdmin, rejectDeposit);
 
 adminAuthRouter.get('/dashboard', protectAdmin, getAdminDashboard);
 
