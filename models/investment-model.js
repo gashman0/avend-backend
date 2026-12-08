@@ -26,18 +26,18 @@ const investmentSchema = new mongoose.Schema(
     },
 
     // Cryptocurrency used for the investment
-    asset: {
-      type: String,
-      required: true,
-      enum: ["BTC", "ETH", "USDT", "BNB", "SOL"],
-    },
+    // asset: {
+    //   type: String,
+    //   required: true,
+    //   enum: ["BTC", "ETH", "USDT", "BNB", "SOL"],
+    // },
 
     // Amount invested in cryptocurrency
-    amount: {
-      type: Number,
-      required: true,
-      min: 0,
-    },
+    // amount: {
+    //   type: Number,
+    //   required: true,
+    //   min: 0,
+    // },
 
     // USD value of the principal at investment creation
     amountUSD: {

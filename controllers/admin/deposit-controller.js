@@ -300,7 +300,7 @@ console.log("Admin:", req.admin?.id);
           },
         },
         {
-          new: true,
+          returnDocument: "after",
           session,
         },
       );
@@ -350,7 +350,7 @@ console.log("Admin:", req.admin?.id);
           },
         },
         {
-          new: true,
+          returnDocument: "after",
           upsert: true,
           setDefaultsOnInsert: true,
           session,
@@ -464,7 +464,7 @@ export const rejectDeposit = async (req, res) => {
           rejectionReason: reason.trim(),
         },
       },
-      { new: true },
+      { returnDocument: "after" },
     );
 
     if (!deposit) {
