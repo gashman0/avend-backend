@@ -10,14 +10,12 @@ const investmentSchema = new mongoose.Schema(
       index: true,
     },
 
-    // Investment plan selected by the user
     plan: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "InvestmentPlan",
       required: true,
     },
 
-    // Unique investment reference
     investmentId: {
       type: String,
       required: true,
@@ -25,42 +23,46 @@ const investmentSchema = new mongoose.Schema(
       trim: true,
     },
 
-    // Cryptocurrency used for the investment
-    // asset: {
-    //   type: String,
-    //   required: true,
-    //   enum: ["BTC", "ETH", "USDT", "BNB", "SOL"],
-    // },
+    // Cryptocurrency selected for this investment.
+    asset: {
+      type: String,
+      required: true,
+      enum: ["BTC", "ETH", "USDT", "BNB", "SOL"],
+    },
 
-    // Amount invested in cryptocurrency
-    // amount: {
-    //   type: Number,
-    //   required: true,
-    //   min: 0,
-    // },
+    // Actual cryptocurrency quantity invested.
+    amount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
 
-    // USD value of the principal at investment creation
+    // USD value of the investment at creation.
     amountUSD: {
       type: Number,
       required: true,
       min: 0,
     },
 
-    // Daily ROI percentage captured when investment is created
+    // Cryptocurrency price in USD when the investment was created.
+    priceUSD: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
     roiRate: {
       type: Number,
       required: true,
       min: 0,
     },
 
-    // Cumulative ROI credited by this investment, in USD
     roiEarned: {
       type: Number,
       default: 0,
       min: 0,
     },
 
-    // Investment duration captured from the selected plan
     durationDays: {
       type: Number,
       required: true,
@@ -89,10 +91,7 @@ const investmentSchema = new mongoose.Schema(
   }
 );
 
-// Efficiently retrieve a user's investments.
 investmentSchema.index({ user: 1, createdAt: -1 });
-
-// Efficiently retrieve active or completed investments.
 investmentSchema.index({ user: 1, status: 1 });
 
 const Investment = mongoose.model("Investment", investmentSchema);

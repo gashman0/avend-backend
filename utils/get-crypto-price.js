@@ -10,21 +10,23 @@ const coinIds = {
   USDT: "tether",
 };
 
-const getCryptoPrice = async (asset) => {
-  const coinId = coinIds[asset];
-
-  if (!coinId) {
-    throw new Error("Unsupported cryptocurrency.");
-  }
-
+const getCryptoPrice = async (asset = null) => {
   const apiKey = process.env.COINGECKO_API_KEY;
 
   if (!apiKey) {
     throw new Error("CoinGecko API key is not configured.");
   }
 
+  if (asset && !coinIds[asset]) {
+    throw new Error("Unsupported cryptocurrency.");
+  }
+
+  const selectedAssets = asset
+    ? { [asset]: coinIds[asset] }
+    : coinIds;
+
   const params = new URLSearchParams({
-    ids: coinId,
+    ids: Object.values(selectedAssets).join(","),
     vs_currencies: "usd",
     include_last_updated_at: "true",
   });
@@ -48,30 +50,39 @@ const getCryptoPrice = async (asset) => {
   }
 
   const data = await response.json();
+  const now = Date.now() / 1000;
 
-  const priceData = data[coinId];
+  const prices = {};
 
-  if (
-    !priceData ||
-    typeof priceData.usd !== "number" ||
-    !Number.isFinite(priceData.usd) ||
-    priceData.usd <= 0
-  ) {
-    throw new Error("Unable to retrieve a valid cryptocurrency price.");
+  for (const [symbol, coinId] of Object.entries(selectedAssets)) {
+    const priceData = data[coinId];
+
+    if (
+      !priceData ||
+      typeof priceData.usd !== "number" ||
+      !Number.isFinite(priceData.usd) ||
+      priceData.usd <= 0
+    ) {
+      throw new Error(`Invalid price data for ${symbol}.`);
+    }
+
+    const updatedAt = priceData.last_updated_at;
+
+    if (
+      !updatedAt ||
+      now - updatedAt > 600 ||
+      updatedAt > now + 60
+    ) {
+      throw new Error(`Price data for ${symbol} is outdated.`);
+    }
+
+    prices[symbol] = priceData.usd;
   }
 
-  const updatedAt = priceData.last_updated_at;
-
-  // Reject prices that are more than 10 minutes old.
-  if (
-    !updatedAt ||
-    Date.now() / 1000 - updatedAt > 600 ||
-    updatedAt > Date.now() / 1000 + 60
-  ) {
-    throw new Error("Cryptocurrency price data is outdated.");
-  }
-
-  return priceData.usd;
+  return asset ? prices[asset] : {
+    prices,
+    fetchedAt: new Date(),
+  };
 };
 
 export default getCryptoPrice;

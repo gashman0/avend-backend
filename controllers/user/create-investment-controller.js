@@ -6,13 +6,16 @@ import Investment from "../../models/investment-model.js";
 import InvestmentPlan from "../../models/investment-plan-model.js";
 import Wallet from "../../models/wallet-model.js";
 import Transaction from "../../models/transactions-model.js";
+import getCryptoPrice from "../../utils/get-crypto-price.js";
+
+const SUPPORTED_ASSETS = ["BTC", "ETH", "USDT", "BNB", "SOL"];
 
 export const createInvestment = async (req, res) => {
-  const session = await mongoose.startSession();
+  let session;
 
   try {
     const userId = req.user?.id;
-    const { planId, amount } = req.body;
+    const { planId, amount, asset } = req.body;
 
     // 1. Validate authentication.
     if (!userId) {
@@ -30,7 +33,15 @@ export const createInvestment = async (req, res) => {
       });
     }
 
-    // 3. Validate investment amount.
+    // 3. Validate selected cryptocurrency.
+    if (!SUPPORTED_ASSETS.includes(asset)) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a supported cryptocurrency.",
+      });
+    }
+
+    // 4. Validate investment amount in USD.
     const investmentAmount = Number(amount);
 
     if (
@@ -44,11 +55,42 @@ export const createInvestment = async (req, res) => {
       });
     }
 
+    // 5. Retrieve current market prices before opening the transaction.
+    const { prices, fetchedAt } = await getCryptoPrice();
+
+    for (const supportedAsset of SUPPORTED_ASSETS) {
+      if (
+        typeof prices[supportedAsset] !== "number" ||
+        !Number.isFinite(prices[supportedAsset]) ||
+        prices[supportedAsset] <= 0
+      ) {
+        throw new Error(
+          `Unable to retrieve a valid market price for ${supportedAsset}.`
+        );
+      }
+    }
+
+    const priceUSD = prices[asset];
+
+    // Calculate crypto quantity from the USD investment amount.
+    // Twelve decimal places preserve small cryptocurrency quantities.
+    const cryptoAmount = Number(
+      (investmentAmount / priceUSD).toFixed(12)
+    );
+
+    if (!Number.isFinite(cryptoAmount) || cryptoAmount <= 0) {
+      return res.status(400).json({
+        success: false,
+        message: "Unable to calculate the investment quantity.",
+      });
+    }
+
+    session = await mongoose.startSession();
+
     let result;
 
-    // 4. Execute all database changes atomically.
+    // 6. Execute all database changes atomically.
     await session.withTransaction(async () => {
-      // Retrieve the selected active plan.
       const plan = await InvestmentPlan.findOne({
         _id: planId,
         status: "active",
@@ -79,7 +121,7 @@ export const createInvestment = async (req, res) => {
         throw error;
       }
 
-      // Check that the customer has a wallet.
+      // Retrieve the customer's wallet.
       const wallet = await Wallet.findOne({
         user: userId,
       }).session(session);
@@ -90,31 +132,49 @@ export const createInvestment = async (req, res) => {
         throw error;
       }
 
-      // Atomically deduct the amount.
-      // The balance condition prevents spending more than available.
-      const updatedWallet = await Wallet.findOneAndUpdate(
-        {
-          user: userId,
-          totalBalanceUSD: { $gte: investmentAmount },
-        },
-        {
-          $inc: {
-            totalBalanceUSD: -investmentAmount,
-          },
-        },
-        {
-          returnDocument: "after",
-          session,
-        }
-      );
+      const selectedAsset = wallet.assets[asset];
 
-      if (!updatedWallet) {
+      if (!selectedAsset) {
         const error = new Error(
-          "Insufficient wallet balance. Please check your available balance."
+          "The selected cryptocurrency is not available in your wallet."
         );
         error.statusCode = 400;
         throw error;
       }
+
+      // Check the actual cryptocurrency quantity.
+      if (selectedAsset.balance < cryptoAmount) {
+        const error = new Error(
+          `Insufficient ${asset} balance. Please select another asset or enter a lower investment amount.`
+        );
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Deduct the actual crypto quantity.
+      selectedAsset.balance = Number(
+        (selectedAsset.balance - cryptoAmount).toFixed(12)
+      );
+
+      // Refresh every asset's valuation using the same price snapshot.
+      let totalBalanceUSD = 0;
+
+      for (const supportedAsset of SUPPORTED_ASSETS) {
+        const assetData = wallet.assets[supportedAsset];
+        const currentPrice = prices[supportedAsset];
+
+        assetData.priceUSD = currentPrice;
+
+        assetData.valueUSD = Number(
+          (assetData.balance * currentPrice).toFixed(2)
+        );
+
+        totalBalanceUSD += assetData.valueUSD;
+      }
+
+      wallet.totalBalanceUSD = Number(totalBalanceUSD.toFixed(2));
+
+      await wallet.save({ session });
 
       // Generate investment reference.
       const investmentId = `INV-${Date.now()}-${randomBytes(3)
@@ -147,7 +207,10 @@ export const createInvestment = async (req, res) => {
             user: userId,
             plan: plan._id,
             investmentId,
+            asset,
+            amount: cryptoAmount,
             amountUSD: investmentAmount,
+            priceUSD,
             roiRate: plan.dailyRoi,
             roiEarned: 0,
             durationDays: plan.durationDays,
@@ -166,10 +229,12 @@ export const createInvestment = async (req, res) => {
             user: userId,
             transactionId,
             type: "investment",
+            asset,
+            amount: cryptoAmount,
             amountUSD: investmentAmount,
             status: "completed",
             investment: investment._id,
-            description: `Investment in ${plan.name} Plan`,
+            description: `Investment in ${plan.name} Plan using ${asset}`,
             completedAt: new Date(),
           },
         ],
@@ -181,7 +246,8 @@ export const createInvestment = async (req, res) => {
         planName: plan.name,
         dailyRoi,
         projectedRoi,
-        availableBalance: updatedWallet.totalBalanceUSD,
+        availableBalance: wallet.totalBalanceUSD,
+        marketPricesFetchedAt: fetchedAt,
       };
     });
 
@@ -192,7 +258,10 @@ export const createInvestment = async (req, res) => {
         id: result.investment._id,
         investmentId: result.investment.investmentId,
         plan: result.planName,
+        asset: result.investment.asset,
+        amount: result.investment.amount,
         amountUSD: result.investment.amountUSD,
+        priceUSD: result.investment.priceUSD,
         roiRate: result.investment.roiRate,
         dailyRoi: result.dailyRoi,
         projectedRoi: result.projectedRoi,
@@ -202,18 +271,20 @@ export const createInvestment = async (req, res) => {
         status: result.investment.status,
       },
       availableBalance: result.availableBalance,
+      marketPricesFetchedAt: result.marketPricesFetchedAt,
     });
   } catch (error) {
     console.error("Create investment error:", error);
 
     return res.status(error.statusCode || 500).json({
       success: false,
-      message:
-        error.statusCode
-          ? error.message
-          : "Unable to create your investment.",
+      message: error.statusCode
+        ? error.message
+        : "Unable to create your investment.",
     });
   } finally {
-    await session.endSession();
+    if (session) {
+      await session.endSession();
+    }
   }
 };
