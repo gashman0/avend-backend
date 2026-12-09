@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 
 const transactionSchema = new mongoose.Schema(
@@ -81,12 +80,27 @@ const transactionSchema = new mongoose.Schema(
     completedAt: {
       type: Date,
     },
+
+    referral: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Referral",
+    },
   },
   {
     timestamps: true,
-  }
+  },
 );
 
+// A referral can generate only one reward transaction.
+transactionSchema.index(
+  { referral: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      referral: { $type: "objectId" },
+    },
+  }
+);
 transactionSchema.index({ user: 1, createdAt: -1 });
 transactionSchema.index({ user: 1, type: 1, status: 1 });
 
