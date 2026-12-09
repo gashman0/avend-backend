@@ -1,7 +1,11 @@
+
 import mongoose from "mongoose";
 import Deposit from "../../models/deposit-model.js";
 import Wallet from "../../models/wallet-model.js";
 import Transaction from "../../models/transactions-model.js";
+import getCryptoPrice from "../../utils/get-crypto-price.js";
+
+const SUPPORTED_ASSETS = ["BTC", "ETH", "USDT", "BNB", "SOL"];
 
 const networkLabels = {
   bitcoin: "Bitcoin",
@@ -82,19 +86,20 @@ export const getAllDeposits = async (req, res) => {
       ];
     }
 
-    const [deposits, total, pending, approved, rejected] = await Promise.all([
-      Deposit.find(filter)
-        .populate("user", "name email")
-        .sort({ createdAt: -1 })
-        .skip((currentPage - 1) * pageLimit)
-        .limit(pageLimit)
-        .lean(),
+    const [deposits, total, pending, approved, rejected] =
+      await Promise.all([
+        Deposit.find(filter)
+          .populate("user", "name email")
+          .sort({ createdAt: -1 })
+          .skip((currentPage - 1) * pageLimit)
+          .limit(pageLimit)
+          .lean(),
 
-      Deposit.countDocuments(filter),
-      Deposit.countDocuments({ ...filter, status: "pending" }),
-      Deposit.countDocuments({ ...filter, status: "approved" }),
-      Deposit.countDocuments({ ...filter, status: "rejected" }),
-    ]);
+        Deposit.countDocuments(filter),
+        Deposit.countDocuments({ ...filter, status: "pending" }),
+        Deposit.countDocuments({ ...filter, status: "approved" }),
+        Deposit.countDocuments({ ...filter, status: "rejected" }),
+      ]);
 
     const pendingValue = await Deposit.aggregate([
       { $match: { ...filter, status: "pending" } },
@@ -129,14 +134,12 @@ export const getAllDeposits = async (req, res) => {
 };
 
 // Get one deposit by its database ID
-
 export const getDepositById = async (req, res) => {
   try {
     const { id } = req.params;
 
     console.log("Fetching deposit details:", id);
 
-    // Validate MongoDB ObjectId.
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({
         success: false,
@@ -174,14 +177,12 @@ export const getDepositById = async (req, res) => {
     });
   } catch (error) {
     console.error("========== GET DEPOSIT DETAILS ERROR ==========");
-
     console.error({
       message: error.message,
       name: error.name,
       code: error.code,
       stack: error.stack,
     });
-
     console.error("===============================================");
 
     return res.status(500).json({
@@ -191,28 +192,21 @@ export const getDepositById = async (req, res) => {
   }
 };
 
-
 // Approve a deposit and credit the user's wallet
 export const approveDeposit = async (req, res) => {
-console.log("========== APPROVE CONTROLLER HIT ==========");
-console.log("Request URL:", req.originalUrl);
-console.log("Request method:", req.method);
-console.log("Received ID:", req.params.id);
-console.log("Admin:", req.admin?.id);
-
-  const session = await mongoose.startSession();
+  let session;
 
   try {
-    // 1. Check admin authentication
-    console.log("\nStep 1: Checking admin authentication");
+    console.log("========== APPROVE CONTROLLER HIT ==========");
+    console.log("Request URL:", req.originalUrl);
+    console.log("Request method:", req.method);
+    console.log("Received ID:", req.params.id);
+    console.log("Admin:", req.admin?.id);
 
+    // 1. Check admin authentication
     const adminId = req.admin?.id;
 
-    console.log("Admin ID:", adminId);
-
     if (!adminId) {
-      console.error("Admin authentication failed.");
-
       return res.status(401).json({
         success: false,
         message: "Admin authentication required.",
@@ -222,16 +216,7 @@ console.log("Admin:", req.admin?.id);
     // 2. Validate MongoDB ID
     const depositId = req.params.id;
 
-    console.log("\nStep 2: Validating deposit ID");
-    console.log("Received deposit ID:", depositId);
-
-    const isValidId = mongoose.Types.ObjectId.isValid(depositId);
-
-    console.log("Valid MongoDB ObjectId:", isValidId);
-
-    if (!isValidId) {
-      console.error("Invalid MongoDB deposit ID.");
-
+    if (!mongoose.Types.ObjectId.isValid(depositId)) {
       return res.status(400).json({
         success: false,
         message: "Invalid deposit ID.",
@@ -239,53 +224,78 @@ console.log("Admin:", req.admin?.id);
     }
 
     // 3. Check whether deposit exists
-    console.log("\nStep 3: Checking deposit in MongoDB");
-
     const existingDeposit = await Deposit.findById(depositId).lean();
 
-    console.log("Deposit exists:", !!existingDeposit);
-
-    if (existingDeposit) {
-      console.log("Existing deposit details:", {
-        mongoId: existingDeposit._id,
-        depositId: existingDeposit.depositId,
-        asset: existingDeposit.asset,
-        amount: existingDeposit.amount,
-        status: existingDeposit.status,
-        user: existingDeposit.user,
-      });
-    }
-
     if (!existingDeposit) {
-      console.error("Deposit not found in MongoDB.");
-
       return res.status(404).json({
         success: false,
         message: "Deposit not found.",
       });
     }
 
-    // 4. Check deposit status
-    console.log("\nStep 4: Checking deposit status");
-
+    // 4. Check whether deposit is still pending
     if (existingDeposit.status !== "pending") {
-      console.error("Deposit is not pending:", existingDeposit.status);
-
       return res.status(409).json({
         success: false,
         message: "This deposit has already been reviewed.",
       });
     }
 
-    let approvedDeposit;
+    // 5. Validate deposited asset
+    const asset = existingDeposit.asset;
 
-    // 5. Start MongoDB transaction
-    console.log("\nStep 5: Starting MongoDB transaction");
+    if (!SUPPORTED_ASSETS.includes(asset)) {
+      return res.status(400).json({
+        success: false,
+        message: `Unsupported deposit asset: ${asset}.`,
+      });
+    }
+
+    // 6. Validate deposited quantity
+    if (
+      typeof existingDeposit.amount !== "number" ||
+      !Number.isFinite(existingDeposit.amount) ||
+      existingDeposit.amount <= 0
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid deposit quantity.",
+      });
+    }
+
+    // 7. Retrieve the latest market prices before opening the transaction.
+    // This avoids keeping a MongoDB transaction open during an API request.
+    console.log("Fetching latest CoinGecko market prices...");
+
+    const { prices, fetchedAt } = await getCryptoPrice();
+
+    // Validate all five prices.
+    for (const supportedAsset of SUPPORTED_ASSETS) {
+      const price = prices[supportedAsset];
+
+      if (
+        typeof price !== "number" ||
+        !Number.isFinite(price) ||
+        price <= 0
+      ) {
+        throw new Error(
+          `Invalid market price received for ${supportedAsset}.`
+        );
+      }
+    }
+
+    console.log("Market prices retrieved:", prices);
+    console.log("Price snapshot time:", fetchedAt);
+
+    // 8. Start MongoDB transaction
+    session = await mongoose.startSession();
+
+    let approvedDeposit;
+    let walletSummary;
 
     await session.withTransaction(async () => {
-
-      console.log("Updating deposit status...");
-
+      // Atomically approve the deposit.
+      // This prevents the same deposit from being credited twice.
       const deposit = await Deposit.findOneAndUpdate(
         {
           _id: depositId,
@@ -302,66 +312,80 @@ console.log("Admin:", req.admin?.id);
         {
           returnDocument: "after",
           session,
-        },
+        }
       );
-
-      console.log("Deposit update successful:", !!deposit);
 
       if (!deposit) {
         const error = new Error(
-          "Deposit not found or it has already been reviewed.",
+          "Deposit not found or it has already been reviewed."
         );
         error.statusCode = 409;
         throw error;
       }
 
-      // 6. Update wallet
-      console.log("\nStep 6: Updating user's wallet");
-
-      const asset = deposit.asset;
-
-      const balancePath = `assets.${asset}.balance`;
-      const valuePath = `assets.${asset}.valueUSD`;
-      const pricePath = `assets.${asset}.priceUSD`;
-
-      console.log("Wallet update details:", {
+      // 9. Find or create the user's wallet.
+      let wallet = await Wallet.findOne({
         user: deposit.user,
-        asset,
-        amount: deposit.amount,
-        amountUSD: deposit.amountUSD,
-        balancePath,
-        valuePath,
-        pricePath,
-      });
+      }).session(session);
 
-      const updatedWallet = await Wallet.findOneAndUpdate(
-        { user: deposit.user },
-        {
-          $inc: {
-            [balancePath]: deposit.amount,
-            [valuePath]: deposit.amountUSD,
-            totalBalanceUSD: deposit.amountUSD,
-          },
-          $set: {
-            [pricePath]: deposit.priceUSD,
-          },
-          $setOnInsert: {
-            user: deposit.user,
-          },
-        },
-        {
-          returnDocument: "after",
-          upsert: true,
-          setDefaultsOnInsert: true,
-          session,
-        },
+      if (!wallet) {
+        const [newWallet] = await Wallet.create(
+          [{ user: deposit.user }],
+          { session }
+        );
+
+        wallet = newWallet;
+      }
+
+      // 10. Credit the deposited cryptocurrency quantity.
+      if (!wallet.assets[asset]) {
+        wallet.set(`assets.${asset}`, {
+          balance: 0,
+          valueUSD: 0,
+          priceUSD: 0,
+        });
+      }
+
+      wallet.assets[asset].balance =
+        (wallet.assets[asset].balance || 0) + deposit.amount;
+
+      // 11. Recalculate all asset valuations using the same price snapshot.
+      let totalBalanceUSD = 0;
+
+      for (const supportedAsset of SUPPORTED_ASSETS) {
+        const assetData = wallet.assets[supportedAsset];
+
+        const currentPrice = prices[supportedAsset];
+
+        assetData.priceUSD = currentPrice;
+
+        assetData.valueUSD = Number(
+          (assetData.balance * currentPrice).toFixed(2)
+        );
+
+        totalBalanceUSD += assetData.valueUSD;
+      }
+
+      // 12. Update the combined available wallet balance.
+      wallet.totalBalanceUSD = Number(
+        totalBalanceUSD.toFixed(2)
       );
 
-      console.log("Wallet update successful:", !!updatedWallet);
+      await wallet.save({ session });
 
-      // 7. Create transaction record
-      console.log("\nStep 7: Creating transaction record");
+      walletSummary = {
+        asset,
+        depositedAmount: deposit.amount,
+        currentMarketPrice: prices[asset],
+        assetBalance: wallet.assets[asset].balance,
+        assetValueUSD: wallet.assets[asset].valueUSD,
+        totalBalanceUSD: wallet.totalBalanceUSD,
+      };
 
+      console.log("Wallet successfully updated:", walletSummary);
+
+      // 13. Create transaction record.
+      // Keep the original submitted USD value for historical accuracy.
       const transaction = await Transaction.create(
         [
           {
@@ -378,17 +402,15 @@ console.log("Admin:", req.admin?.id);
             completedAt: new Date(),
           },
         ],
-        { session },
+        { session }
       );
 
       console.log("Transaction created:", !!transaction.length);
 
       approvedDeposit = deposit;
-
-      console.log("Deposit approval transaction completed.");
     });
 
-    console.log("\n========== APPROVE DEPOSIT SUCCESS ==========");
+    console.log("========== APPROVE DEPOSIT SUCCESS ==========");
 
     return res.status(200).json({
       success: true,
@@ -397,38 +419,30 @@ console.log("Admin:", req.admin?.id);
         id: approvedDeposit.depositId,
         status: approvedDeposit.status,
       },
+      wallet: walletSummary,
+      marketPricesFetchedAt: fetchedAt,
     });
-
   } catch (error) {
-
-    console.error("\n========== APPROVE DEPOSIT ERROR ==========");
-
-    console.error("Error details:", {
+    console.error("========== APPROVE DEPOSIT ERROR ==========");
+    console.error({
       name: error.name,
       message: error.message,
       code: error.code,
-      codeName: error.codeName,
       statusCode: error.statusCode,
       stack: error.stack,
     });
 
-    console.error("============================================");
-
     return res.status(error.statusCode || 500).json({
       success: false,
-      message:
-        error.statusCode === 409
-          ? error.message
-          : "Unable to approve deposit.",
+      message: error.message || "Unable to approve deposit.",
     });
-
   } finally {
-    await session.endSession();
-
-    console.log("MongoDB session ended.");
+    if (session) {
+      await session.endSession();
+      console.log("MongoDB session ended.");
+    }
   }
 };
-
 
 // Reject a deposit
 export const rejectDeposit = async (req, res) => {
@@ -464,7 +478,9 @@ export const rejectDeposit = async (req, res) => {
           rejectionReason: reason.trim(),
         },
       },
-      { returnDocument: "after" },
+      {
+        returnDocument: "after",
+      }
     );
 
     if (!deposit) {
