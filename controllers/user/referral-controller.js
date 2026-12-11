@@ -40,9 +40,7 @@ export const getReferralDashboard = async (req, res) => {
 
     // Build referral link
     const frontendUrl = (
-      process.env.FRONTEND_URL ||
-      process.env.CLIENT_URL ||
-      ""
+      process.env.FRONTEND_URL
     ).replace(/\/+$/, "");
 
     const referralLink = frontendUrl && user.referralCode

@@ -37,7 +37,7 @@ authRouter.post('/deposit/confirm', protectUser, uploadDepositScreenshot, valida
 
 authRouter.post('/investments/create', protectUser, createInvestment);
 
-authRouter.post('/referrals', protectUser, getReferralDashboard);
+authRouter.get('/referrals', protectUser, getReferralDashboard);
 
 
 export default authRouter;
