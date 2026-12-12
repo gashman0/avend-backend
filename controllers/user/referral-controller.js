@@ -1,7 +1,25 @@
 
 import mongoose from "mongoose";
+import crypto from "crypto";
 import userModel from "../../models/user-model.js";
 import Referral from "../../models/referral-model.js";
+
+// Generate a unique referral code
+const generateUniqueReferralCode = async () => {
+  let referralCode;
+  let codeExists = true;
+
+  while (codeExists) {
+    referralCode = `AVEN${crypto
+      .randomBytes(4)
+      .toString("hex")
+      .toUpperCase()}`;
+
+    codeExists = await userModel.exists({ referralCode });
+  }
+
+  return referralCode;
+};
 
 // Get referral dashboard and referral history
 export const getReferralDashboard = async (req, res) => {
@@ -25,11 +43,8 @@ export const getReferralDashboard = async (req, res) => {
 
     const skip = (page - 1) * limit;
 
-    // Get user's referral code
-    const user = await userModel
-      .findById(userId)
-      .select("referralCode")
-      .lean();
+    // Get user
+    const user = await userModel.findById(userId);
 
     if (!user) {
       return res.status(404).json({
@@ -38,16 +53,26 @@ export const getReferralDashboard = async (req, res) => {
       });
     }
 
+    // Generate referral code for existing users who don't have one
+    if (!user.referralCode) {
+      user.referralCode = await generateUniqueReferralCode();
+      await user.save();
+    }
+
+    const referralCode = user.referralCode;
+
     // Build referral link
     const frontendUrl = (
-      process.env.FRONTEND_URL
+      process.env.FRONTEND_URL ||
+      process.env.CLIENT_URL ||
+      ""
     ).replace(/\/+$/, "");
 
-    const referralLink = frontendUrl && user.referralCode
-      ? `${frontendUrl}/register?ref=${encodeURIComponent(user.referralCode)}`
+    const referralLink = frontendUrl
+      ? `${frontendUrl}/signup?ref=${encodeURIComponent(referralCode)}`
       : null;
 
-    // Get referral statistics
+    // Get referral statistics and history
     const [
       totalReferrals,
       pendingReferrals,
@@ -128,7 +153,8 @@ export const getReferralDashboard = async (req, res) => {
         amountUSD: referral.rewardAmountUSD,
       },
 
-      joinedAt: referral.referredUser?.createdAt || referral.createdAt,
+      joinedAt:
+        referral.referredUser?.createdAt || referral.createdAt,
 
       rewardedAt: referral.rewardedAt,
     }));
@@ -140,7 +166,7 @@ export const getReferralDashboard = async (req, res) => {
       message: "Referral dashboard retrieved successfully.",
 
       referral: {
-        code: user.referralCode,
+        code: referralCode,
         link: referralLink,
       },
 
@@ -163,7 +189,6 @@ export const getReferralDashboard = async (req, res) => {
         hasPreviousPage: page > 1,
       },
     });
-
   } catch (error) {
     console.error("Get referral dashboard error:", error);
 
