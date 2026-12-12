@@ -4,6 +4,7 @@ import Deposit from "../../models/deposit-model.js";
 import Wallet from "../../models/wallet-model.js";
 import Transaction from "../../models/transactions-model.js";
 import getCryptoPrice from "../../utils/get-crypto-price.js";
+import Referral from "../../models/referral-model.js";
 
 const SUPPORTED_ASSETS = ["BTC", "ETH", "USDT", "BNB", "SOL"];
 
@@ -193,17 +194,14 @@ export const getDepositById = async (req, res) => {
 };
 
 // Approve a deposit and credit the user's wallet
+
+const REFERRAL_REWARD_USDT = 80;
+
 export const approveDeposit = async (req, res) => {
   let session;
 
   try {
-    console.log("========== APPROVE CONTROLLER HIT ==========");
-    console.log("Request URL:", req.originalUrl);
-    console.log("Request method:", req.method);
-    console.log("Received ID:", req.params.id);
-    console.log("Admin:", req.admin?.id);
-
-    // 1. Check admin authentication
+    // 1. Validate admin authentication
     const adminId = req.admin?.id;
 
     if (!adminId) {
@@ -213,7 +211,7 @@ export const approveDeposit = async (req, res) => {
       });
     }
 
-    // 2. Validate MongoDB ID
+    // 2. Validate deposit ID
     const depositId = req.params.id;
 
     if (!mongoose.Types.ObjectId.isValid(depositId)) {
@@ -223,7 +221,7 @@ export const approveDeposit = async (req, res) => {
       });
     }
 
-    // 3. Check whether deposit exists
+    // 3. Check deposit
     const existingDeposit = await Deposit.findById(depositId).lean();
 
     if (!existingDeposit) {
@@ -233,7 +231,6 @@ export const approveDeposit = async (req, res) => {
       });
     }
 
-    // 4. Check whether deposit is still pending
     if (existingDeposit.status !== "pending") {
       return res.status(409).json({
         success: false,
@@ -241,7 +238,7 @@ export const approveDeposit = async (req, res) => {
       });
     }
 
-    // 5. Validate deposited asset
+    // 4. Validate asset
     const asset = existingDeposit.asset;
 
     if (!SUPPORTED_ASSETS.includes(asset)) {
@@ -251,7 +248,7 @@ export const approveDeposit = async (req, res) => {
       });
     }
 
-    // 6. Validate deposited quantity
+    // 5. Validate deposit quantity
     if (
       typeof existingDeposit.amount !== "number" ||
       !Number.isFinite(existingDeposit.amount) ||
@@ -263,13 +260,9 @@ export const approveDeposit = async (req, res) => {
       });
     }
 
-    // 7. Retrieve the latest market prices before opening the transaction.
-    // This avoids keeping a MongoDB transaction open during an API request.
-    console.log("Fetching latest CoinGecko market prices...");
-
+    // 6. Fetch market prices before starting the database transaction
     const { prices, fetchedAt } = await getCryptoPrice();
 
-    // Validate all five prices.
     for (const supportedAsset of SUPPORTED_ASSETS) {
       const price = prices[supportedAsset];
 
@@ -284,18 +277,15 @@ export const approveDeposit = async (req, res) => {
       }
     }
 
-    console.log("Market prices retrieved:", prices);
-    console.log("Price snapshot time:", fetchedAt);
-
-    // 8. Start MongoDB transaction
+    // 7. Start MongoDB transaction
     session = await mongoose.startSession();
 
     let approvedDeposit;
     let walletSummary;
+    let referralReward = null;
 
     await session.withTransaction(async () => {
-      // Atomically approve the deposit.
-      // This prevents the same deposit from being credited twice.
+      // 8. Atomically approve deposit
       const deposit = await Deposit.findOneAndUpdate(
         {
           _id: depositId,
@@ -323,7 +313,7 @@ export const approveDeposit = async (req, res) => {
         throw error;
       }
 
-      // 9. Find or create the user's wallet.
+      // 9. Find or create depositing user's wallet
       let wallet = await Wallet.findOne({
         user: deposit.user,
       }).session(session);
@@ -337,24 +327,15 @@ export const approveDeposit = async (req, res) => {
         wallet = newWallet;
       }
 
-      // 10. Credit the deposited cryptocurrency quantity.
-      if (!wallet.assets[asset]) {
-        wallet.set(`assets.${asset}`, {
-          balance: 0,
-          valueUSD: 0,
-          priceUSD: 0,
-        });
-      }
-
+      // 10. Credit deposited cryptocurrency
       wallet.assets[asset].balance =
         (wallet.assets[asset].balance || 0) + deposit.amount;
 
-      // 11. Recalculate all asset valuations using the same price snapshot.
+      // 11. Recalculate depositing user's wallet
       let totalBalanceUSD = 0;
 
       for (const supportedAsset of SUPPORTED_ASSETS) {
         const assetData = wallet.assets[supportedAsset];
-
         const currentPrice = prices[supportedAsset];
 
         assetData.priceUSD = currentPrice;
@@ -366,7 +347,6 @@ export const approveDeposit = async (req, res) => {
         totalBalanceUSD += assetData.valueUSD;
       }
 
-      // 12. Update the combined available wallet balance.
       wallet.totalBalanceUSD = Number(
         totalBalanceUSD.toFixed(2)
       );
@@ -382,11 +362,8 @@ export const approveDeposit = async (req, res) => {
         totalBalanceUSD: wallet.totalBalanceUSD,
       };
 
-      console.log("Wallet successfully updated:", walletSummary);
-
-      // 13. Create transaction record.
-      // Keep the original submitted USD value for historical accuracy.
-      const transaction = await Transaction.create(
+      // 12. Create deposit transaction
+      await Transaction.create(
         [
           {
             user: deposit.user,
@@ -405,23 +382,164 @@ export const approveDeposit = async (req, res) => {
         { session }
       );
 
-      console.log("Transaction created:", !!transaction.length);
+      // 13. Look for a pending referral belonging to the depositor
+      const pendingReferral = await Referral.findOne({
+        referredUser: deposit.user,
+        status: "pending",
+      }).session(session);
+
+      if (pendingReferral) {
+        // Ensure this is the referred user's first approved deposit.
+        const previousApprovedDeposits =
+          await Deposit.countDocuments({
+            user: deposit.user,
+            status: "approved",
+            _id: { $ne: deposit._id },
+          }).session(session);
+
+        if (previousApprovedDeposits === 0) {
+          // The reward is exactly 80 USDT.
+          const rewardAmount = REFERRAL_REWARD_USDT;
+
+          // Record the actual USD equivalent at the current USDT price.
+          const rewardAmountUSD = Number(
+            (rewardAmount * prices.USDT).toFixed(2)
+          );
+
+          // 14. Atomically claim the referral reward.
+          // This prevents two concurrent approvals from rewarding it twice.
+          const claimedReferral = await Referral.findOneAndUpdate(
+            {
+              _id: pendingReferral._id,
+              status: "pending",
+              qualifyingDeposit: null,
+              rewardTransaction: null,
+            },
+            {
+              $set: {
+                status: "rewarded",
+                qualifyingDeposit: deposit._id,
+                rewardAmount,
+                rewardAsset: "USDT",
+                rewardAmountUSD,
+                rewardedAt: new Date(),
+              },
+            },
+            {
+              new: true,
+              session,
+            }
+          );
+
+          if (claimedReferral) {
+            // 15. Find or create the referrer's wallet
+            let referrerWallet = await Wallet.findOne({
+              user: claimedReferral.referrer,
+            }).session(session);
+
+            if (!referrerWallet) {
+              const [newReferrerWallet] = await Wallet.create(
+                [{ user: claimedReferral.referrer }],
+                { session }
+              );
+
+              referrerWallet = newReferrerWallet;
+            }
+
+            // 16. Credit exactly 80 USDT
+            referrerWallet.assets.USDT.balance =
+              (referrerWallet.assets.USDT.balance || 0) +
+              rewardAmount;
+
+            // 17. Recalculate the referrer's wallet valuation
+            let referrerTotalBalanceUSD = 0;
+
+            for (const supportedAsset of SUPPORTED_ASSETS) {
+              const assetData =
+                referrerWallet.assets[supportedAsset];
+
+              const currentPrice = prices[supportedAsset];
+
+              assetData.priceUSD = currentPrice;
+
+              assetData.valueUSD = Number(
+                (assetData.balance * currentPrice).toFixed(2)
+              );
+
+              referrerTotalBalanceUSD += assetData.valueUSD;
+            }
+
+            referrerWallet.totalBalanceUSD = Number(
+              referrerTotalBalanceUSD.toFixed(2)
+            );
+
+            await referrerWallet.save({ session });
+
+            // 18. Create referral reward transaction
+            const [rewardTransaction] = await Transaction.create(
+              [
+                {
+                  user: claimedReferral.referrer,
+
+                  // Deterministic ID: one reward transaction per referral.
+                  transactionId: `REF-${claimedReferral._id}`,
+
+                  type: "referral_reward",
+                  asset: "USDT",
+                  amount: rewardAmount,
+                  amountUSD: rewardAmountUSD,
+                  status: "completed",
+                  referral: claimedReferral._id,
+                  description:
+                    "Referral reward: 80 USDT for the referred user's first approved deposit.",
+                  completedAt: new Date(),
+                },
+              ],
+              { session }
+            );
+
+            // 19. Link the reward transaction to the referral
+            claimedReferral.rewardTransaction =
+              rewardTransaction._id;
+
+            await claimedReferral.save({ session });
+
+            referralReward = {
+              rewarded: true,
+              amount: rewardAmount,
+              asset: "USDT",
+              amountUSD: rewardAmountUSD,
+              referrer: claimedReferral.referrer,
+              transactionId: rewardTransaction.transactionId,
+              walletBalanceUSD:
+                referrerWallet.totalBalanceUSD,
+            };
+          }
+        }
+      }
 
       approvedDeposit = deposit;
     });
 
-    console.log("========== APPROVE DEPOSIT SUCCESS ==========");
-
+    // 20. Successful response
     return res.status(200).json({
       success: true,
-      message: "Deposit approved and wallet credited successfully.",
+      message: referralReward
+        ? "Deposit approved and referral reward credited successfully."
+        : "Deposit approved and wallet credited successfully.",
+
       deposit: {
         id: approvedDeposit.depositId,
         status: approvedDeposit.status,
       },
+
       wallet: walletSummary,
+
+      referralReward,
+
       marketPricesFetchedAt: fetchedAt,
     });
+
   } catch (error) {
     console.error("========== APPROVE DEPOSIT ERROR ==========");
     console.error({
@@ -436,13 +554,14 @@ export const approveDeposit = async (req, res) => {
       success: false,
       message: error.message || "Unable to approve deposit.",
     });
+
   } finally {
     if (session) {
       await session.endSession();
-      console.log("MongoDB session ended.");
     }
   }
 };
+
 
 // Reject a deposit
 export const rejectDeposit = async (req, res) => {

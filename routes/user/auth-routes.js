@@ -14,6 +14,7 @@ import { getDepositWallets } from "../../controllers/user/deposit-wallet-control
 import { submitDepositConfirmation } from "../../controllers/user/user-deposit-controller.js";
 import { uploadDepositScreenshot, validateDepositScreenshot } from "../../middleware/upload-middleware.js"
 import { createInvestment } from "../../controllers/user/create-investment-controller.js";
+import { getReferralDashboard } from "../../controllers/user/referral-controller.js";
 
 
 const authRouter = express.Router();
@@ -34,7 +35,9 @@ authRouter.get('/deposit-wallets', protectUser, getDepositWallets);
 
 authRouter.post('/deposit/confirm', protectUser, uploadDepositScreenshot, validateDepositScreenshot, submitDepositConfirmation);
 
-authRouter.post('/investments/create', protectUser, createInvestment)
+authRouter.post('/investments/create', protectUser, createInvestment);
+
+authRouter.get('/referrals', protectUser, getReferralDashboard);
 
 
 export default authRouter;

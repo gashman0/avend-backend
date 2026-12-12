@@ -1,4 +1,6 @@
+
 import mongoose from "mongoose";
+import crypto from "crypto";
 
 const userSchema = new mongoose.Schema(
   {
@@ -40,6 +42,23 @@ const userSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // Unique referral code belonging to this user
+    referralCode: {
+      type: String,
+      unique: true,
+      sparse: true,
+      uppercase: true,
+      trim: true,
+    },
+
+    // User who referred this account
+    referredBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
+    },
+
     status: {
       type: String,
       enum: ["Active", "Inactive", "Suspended"],
@@ -50,5 +69,25 @@ const userSchema = new mongoose.Schema(
     timestamps: true,
   },
 );
+
+// Automatically generate a referral code for new users
+userSchema.pre("save", async function () {
+  if (!this.isNew || this.referralCode) {
+    return;
+  }
+
+  let code;
+  let codeExists = true;
+
+  while (codeExists) {
+    code = `AVEN${crypto.randomBytes(4).toString("hex").toUpperCase()}`;
+
+    codeExists = await mongoose.model("User").exists({
+      referralCode: code,
+    });
+  }
+
+  this.referralCode = code;
+});
 
 export default mongoose.model("User", userSchema);
