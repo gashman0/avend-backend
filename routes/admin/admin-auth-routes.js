@@ -7,6 +7,7 @@ import { getAdmin } from "../../controllers/admin-auth/admin.js";
 import { getAllDeposits, getDepositById, approveDeposit, rejectDeposit } from "../../controllers/admin/deposit-controller.js";
 import { getAdminDashboard } from "../../controllers/admin/dashboard-controller.js";
 import { getAdminUsers } from "../../controllers/admin/users-controller.js";
+import { getAllWithdrawals, getWithdrawalById, processWithdrawal, completeWithdrawal, rejectWithdrawal, failWithdrawal } from "../../controllers/admin/withdrawal-controller.js";
 
 
 
@@ -26,6 +27,14 @@ adminAuthRouter.patch('/deposits/:id/reject', protectAdmin, rejectDeposit);
 
 adminAuthRouter.get('/dashboard', protectAdmin, getAdminDashboard);
 adminAuthRouter.get('/users', protectAdmin, getAdminUsers);
+
+// Withdrawal management
+adminAuthRouter.get("/withdrawals", protectAdmin, getAllWithdrawals);
+adminAuthRouter.get("/withdrawals/:id", protectAdmin, getWithdrawalById);
+adminAuthRouter.patch("/withdrawals/:id/process", protectAdmin, processWithdrawal);
+adminAuthRouter.patch("/withdrawals/:id/complete", protectAdmin, completeWithdrawal);
+adminAuthRouter.patch("/withdrawals/:id/reject", protectAdmin, rejectWithdrawal);
+adminAuthRouter.patch("/withdrawals/:id/fail", protectAdmin, failWithdrawal);
 
 
 
