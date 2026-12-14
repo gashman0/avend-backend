@@ -1,9 +1,14 @@
-
 import Deposit from "../../models/deposit-model.js";
 import DepositWallet from "../../models/deposit-wallet-model.js";
 import getCryptoPrice from "../../utils/get-crypto-price.js";
 import uploadToCloudinary from "../../utils/upload-to-cloudinary.js";
 import cloudinary from "../../config/cloudinary.js";
+import userModel from "../../models/user-model.js";
+import { sendEmail } from "../../services/mail/mail-service.js";
+import {
+  depositSubmittedEmail,
+  adminNewDepositEmail,
+} from "../../services/mail/templates/deposit-email.js";
 
 const supportedNetworks = {
   BTC: ["bitcoin"],
@@ -56,11 +61,7 @@ export const submitDepositConfirmation = async (req, res) => {
 
     // console.log("Step 2:", currentStep);
 
-    if (
-      !supportedNetworks[normalizedAsset].includes(
-        normalizedNetwork
-      )
-    ) {
+    if (!supportedNetworks[normalizedAsset].includes(normalizedNetwork)) {
       return res.status(400).json({
         success: false,
         message: "Invalid network for the selected cryptocurrency.",
@@ -72,10 +73,7 @@ export const submitDepositConfirmation = async (req, res) => {
 
     // console.log("Step 3:", currentStep);
 
-    if (
-      !Number.isFinite(numericAmount) ||
-      numericAmount <= 0
-    ) {
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
       return res.status(400).json({
         success: false,
         message: "Please provide a valid deposit amount.",
@@ -158,9 +156,7 @@ export const submitDepositConfirmation = async (req, res) => {
 
     // console.log("CoinGecko price response:", priceUSD);
 
-    const amountUSD = Number(
-      (numericAmount * priceUSD).toFixed(2)
-    );
+    const amountUSD = Number((numericAmount * priceUSD).toFixed(2));
 
     // console.log("Calculated USD value:", amountUSD);
 
@@ -209,6 +205,32 @@ export const submitDepositConfirmation = async (req, res) => {
       status: "pending",
     });
 
+    // Send deposit confirmation to the user and admin.
+    const depositUser = await userModel
+      .findById(userId)
+      .select("name email")
+      .lean();
+
+    if (depositUser) {
+      // User notification
+      const userEmail = depositSubmittedEmail(depositUser.name, deposit);
+
+      void sendEmail({
+        to: depositUser.email,
+        ...userEmail,
+      });
+
+      // Admin notification
+      if (process.env.ADMIN_EMAIL) {
+        const adminEmail = adminNewDepositEmail(depositUser, deposit);
+
+        void sendEmail({
+          to: process.env.ADMIN_EMAIL,
+          ...adminEmail,
+        });
+      }
+    }
+
     // console.log("Deposit saved successfully:", {
     //   depositId: deposit.depositId,
     //   status: deposit.status,
@@ -218,7 +240,8 @@ export const submitDepositConfirmation = async (req, res) => {
 
     return res.status(201).json({
       success: true,
-      message: "Deposit confirmation submitted successfully. Your deposit is awaiting review.",
+      message:
+        "Deposit confirmation submitted successfully. Your deposit is awaiting review.",
       deposit: {
         depositId: deposit.depositId,
         asset: deposit.asset,
@@ -233,9 +256,7 @@ export const submitDepositConfirmation = async (req, res) => {
         createdAt: deposit.createdAt,
       },
     });
-
   } catch (error) {
-
     // console.error("\n========== DEPOSIT CONFIRMATION ERROR ==========");
 
     // console.error("Failed at step:", currentStep);
@@ -259,19 +280,15 @@ export const submitDepositConfirmation = async (req, res) => {
 
     // Remove uploaded image if subsequent operation failed.
     if (uploadedImage?.publicId) {
-
       try {
         // console.log("Attempting Cloudinary cleanup...");
 
-        await cloudinary.uploader.destroy(
-          uploadedImage.publicId,
-          { resource_type: "image" }
-        );
+        await cloudinary.uploader.destroy(uploadedImage.publicId, {
+          resource_type: "image",
+        });
 
         // console.log("Cloudinary cleanup successful.");
-
       } catch (cleanupError) {
-
         // console.error("Cloudinary cleanup failed:", {
         //   message: cleanupError.message,
         //   http_code: cleanupError.http_code,
