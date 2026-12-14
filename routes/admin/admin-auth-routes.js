@@ -8,6 +8,10 @@ import { getAllDeposits, getDepositById, approveDeposit, rejectDeposit } from ".
 import { getAdminDashboard } from "../../controllers/admin/dashboard-controller.js";
 import { getAdminUsers } from "../../controllers/admin/users-controller.js";
 import { getAllWithdrawals, getWithdrawalById, processWithdrawal, completeWithdrawal, rejectWithdrawal, failWithdrawal } from "../../controllers/admin/withdrawal-controller.js";
+import { getAllTransactions } from "../../controllers/admin/transactions-controller.js";
+import { getAdminInvestments } from "../../controllers/admin/investments-controller.js";
+import { getAllInvestmentPlans, createInvestmentPlan, updateInvestmentPlan, updateInvestmentPlanStatus, deleteInvestmentPlan } from "../../controllers/admin/investment-plan-controller.js";
+import { getAllReferrals, getReferralById } from "../../controllers/admin/referrals-controller.js";
 
 
 
@@ -35,6 +39,19 @@ adminAuthRouter.patch("/withdrawals/:id/process", protectAdmin, processWithdrawa
 adminAuthRouter.patch("/withdrawals/:id/complete", protectAdmin, completeWithdrawal);
 adminAuthRouter.patch("/withdrawals/:id/reject", protectAdmin, rejectWithdrawal);
 adminAuthRouter.patch("/withdrawals/:id/fail", protectAdmin, failWithdrawal);
+adminAuthRouter.get("/transactions", protectAdmin, getAllTransactions);
+adminAuthRouter.get("/investments", protectAdmin, getAdminInvestments);
+
+// Investment plan management
+adminAuthRouter.get("/investment-plans", protectAdmin, getAllInvestmentPlans);
+adminAuthRouter.post("/investment-plans", protectAdmin, createInvestmentPlan);
+adminAuthRouter.patch("/investment-plans/:id", protectAdmin, updateInvestmentPlan);
+adminAuthRouter.patch("/investment-plans/:id/status", protectAdmin, updateInvestmentPlanStatus);
+adminAuthRouter.delete("/investment-plans/:id", protectAdmin, deleteInvestmentPlan);
+
+// Referral management
+adminAuthRouter.get("/referrals", protectAdmin, getAllReferrals);
+adminAuthRouter.get("/referrals/:id", protectAdmin, getReferralById);
 
 
 
