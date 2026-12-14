@@ -1,17 +1,23 @@
-
 import mongoose from "mongoose";
 import Wallet from "../../models/wallet-model.js";
 import Withdrawal from "../../models/withdrawal-model.js";
 import Transaction from "../../models/transactions-model.js";
 import getCryptoPrice from "../../utils/get-crypto-price.js";
-import { WITHDRAWAL_FEE_RATE, SUPPORTED_WITHDRAWAL_ASSETS, SUPPORTED_WITHDRAWAL_NETWORKS } from "../../config/withdrawal.js";
+import {
+  WITHDRAWAL_FEE_RATE,
+  SUPPORTED_WITHDRAWAL_ASSETS,
+  SUPPORTED_WITHDRAWAL_NETWORKS,
+} from "../../config/withdrawal.js";
+import userModel from "../../models/user-model.js";
+import { sendEmail } from "../../services/mail/mail-service.js";
+import {
+  withdrawalRequestedEmail,
+  adminNewWithdrawalEmail,
+} from "../../services/mail/templates/withdrawal-email.js";
 
+const roundCrypto = (value) => Number(Number(value).toFixed(8));
 
-const roundCrypto = (value) =>
-  Number(Number(value).toFixed(8));
-
-const roundUSD = (value) =>
-  Number(Number(value).toFixed(2));
+const roundUSD = (value) => Number(Number(value).toFixed(2));
 
 const SUPPORTED_ASSET_COUNT = SUPPORTED_WITHDRAWAL_ASSETS.length;
 
@@ -46,8 +52,7 @@ export const requestWithdrawal = async (req, res) => {
     }
 
     // 4. Validate network for selected asset
-    const allowedNetworks =
-      SUPPORTED_WITHDRAWAL_NETWORKS[selectedAsset];
+    const allowedNetworks = SUPPORTED_WITHDRAWAL_NETWORKS[selectedAsset];
 
     if (!allowedNetworks.includes(selectedNetwork)) {
       return res.status(400).json({
@@ -74,8 +79,7 @@ export const requestWithdrawal = async (req, res) => {
 
     // Support up to 8 decimal places.
     if (
-      Math.abs(withdrawalAmount - roundCrypto(withdrawalAmount)) >
-      0.000000001
+      Math.abs(withdrawalAmount - roundCrypto(withdrawalAmount)) > 0.000000001
     ) {
       return res.status(400).json({
         success: false,
@@ -92,13 +96,9 @@ export const requestWithdrawal = async (req, res) => {
     }
 
     // 7. Calculate fee and net amount on the backend
-    const feeAmount = roundCrypto(
-      withdrawalAmount * WITHDRAWAL_FEE_RATE
-    );
+    const feeAmount = roundCrypto(withdrawalAmount * WITHDRAWAL_FEE_RATE);
 
-    const netAmount = roundCrypto(
-      withdrawalAmount - feeAmount
-    );
+    const netAmount = roundCrypto(withdrawalAmount - feeAmount);
 
     if (netAmount <= 0) {
       return res.status(400).json({
@@ -113,30 +113,18 @@ export const requestWithdrawal = async (req, res) => {
     for (const supportedAsset of SUPPORTED_WITHDRAWAL_ASSETS) {
       const price = prices[supportedAsset];
 
-      if (
-        typeof price !== "number" ||
-        !Number.isFinite(price) ||
-        price <= 0
-      ) {
-        throw new Error(
-          `Invalid market price received for ${supportedAsset}.`
-        );
+      if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
+        throw new Error(`Invalid market price received for ${supportedAsset}.`);
       }
     }
 
     const priceUSD = prices[selectedAsset];
 
-    const amountUSD = roundUSD(
-      withdrawalAmount * priceUSD
-    );
+    const amountUSD = roundUSD(withdrawalAmount * priceUSD);
 
-    const feeAmountUSD = roundUSD(
-      feeAmount * priceUSD
-    );
+    const feeAmountUSD = roundUSD(feeAmount * priceUSD);
 
-    const netAmountUSD = roundUSD(
-      netAmount * priceUSD
-    );
+    const netAmountUSD = roundUSD(netAmount * priceUSD);
 
     // 9. Start MongoDB transaction
     session = await mongoose.startSession();
@@ -152,7 +140,7 @@ export const requestWithdrawal = async (req, res) => {
 
       if (!wallet) {
         const error = new Error(
-          "Wallet not found. You cannot withdraw without an available balance."
+          "Wallet not found. You cannot withdraw without an available balance.",
         );
 
         error.statusCode = 404;
@@ -161,14 +149,12 @@ export const requestWithdrawal = async (req, res) => {
 
       const assetBalance = wallet.assets[selectedAsset];
 
-      const availableBalance = Number(
-        assetBalance?.balance || 0
-      );
+      const availableBalance = Number(assetBalance?.balance || 0);
 
       // 11. Check sufficient available balance
       if (availableBalance < withdrawalAmount) {
         const error = new Error(
-          `Insufficient ${selectedAsset} balance. Your available balance is ${availableBalance} ${selectedAsset}.`
+          `Insufficient ${selectedAsset} balance. Your available balance is ${availableBalance} ${selectedAsset}.`,
         );
 
         error.statusCode = 400;
@@ -176,9 +162,7 @@ export const requestWithdrawal = async (req, res) => {
       }
 
       // 12. Reserve the gross withdrawal amount
-      assetBalance.balance = roundCrypto(
-        availableBalance - withdrawalAmount
-      );
+      assetBalance.balance = roundCrypto(availableBalance - withdrawalAmount);
 
       // 13. Recalculate wallet valuation
       let totalBalanceUSD = 0;
@@ -189,9 +173,7 @@ export const requestWithdrawal = async (req, res) => {
 
         assetData.priceUSD = currentPrice;
 
-        assetData.valueUSD = roundUSD(
-          assetData.balance * currentPrice
-        );
+        assetData.valueUSD = roundUSD(assetData.balance * currentPrice);
 
         totalBalanceUSD += assetData.valueUSD;
       }
@@ -221,7 +203,7 @@ export const requestWithdrawal = async (req, res) => {
             status: "pending",
           },
         ],
-        { session }
+        { session },
       );
 
       // 15. Create matching transaction history record
@@ -244,10 +226,9 @@ export const requestWithdrawal = async (req, res) => {
               `Withdrawal request: ${withdrawalAmount} ${selectedAsset}. ` +
               `Fee: ${feeAmount} ${selectedAsset}. ` +
               `Net amount to receive: ${netAmount} ${selectedAsset}.`,
-
           },
         ],
-        { session }
+        { session },
       );
 
       createdWithdrawal = withdrawal;
@@ -259,6 +240,53 @@ export const requestWithdrawal = async (req, res) => {
         totalBalanceUSD: wallet.totalBalanceUSD,
       };
     });
+
+    // Send withdrawal notifications after successful transaction commit.
+    const withdrawalUser = await userModel
+      .findById(userId)
+      .select("name email")
+      .lean();
+
+    if (withdrawalUser?.email) {
+      const withdrawalEmailData = {
+        withdrawalId: createdWithdrawal.withdrawalId,
+        asset: createdWithdrawal.asset,
+        network: createdWithdrawal.network,
+        destinationAddress: createdWithdrawal.destinationAddress,
+        amount: createdWithdrawal.amount,
+        feeAmount: createdWithdrawal.feeAmount,
+        netAmount: createdWithdrawal.netAmount,
+        priceUSD: createdWithdrawal.priceUSD,
+        amountUSD: createdWithdrawal.amountUSD,
+        feeAmountUSD: createdWithdrawal.feeAmountUSD,
+        netAmountUSD: createdWithdrawal.netAmountUSD,
+        status: createdWithdrawal.status,
+      };
+
+      // Notify the user.
+      const userEmail = withdrawalRequestedEmail(
+        withdrawalUser.name,
+        withdrawalEmailData,
+      );
+
+      void sendEmail({
+        to: withdrawalUser.email,
+        ...userEmail,
+      });
+
+      // Notify the administrator.
+      if (process.env.ADMIN_EMAIL) {
+        const adminEmail = adminNewWithdrawalEmail(
+          withdrawalUser,
+          withdrawalEmailData,
+        );
+
+        void sendEmail({
+          to: process.env.ADMIN_EMAIL,
+          ...adminEmail,
+        });
+      }
+    }
 
     // 16. Return successful response
     return res.status(201).json({
@@ -288,7 +316,6 @@ export const requestWithdrawal = async (req, res) => {
 
       marketPricesFetchedAt: fetchedAt,
     });
-
   } catch (error) {
     console.error("========== REQUEST WITHDRAWAL ERROR ==========");
     console.error({
@@ -303,7 +330,6 @@ export const requestWithdrawal = async (req, res) => {
       success: false,
       message: error.message || "Unable to submit withdrawal request.",
     });
-
   } finally {
     if (session) {
       await session.endSession();
