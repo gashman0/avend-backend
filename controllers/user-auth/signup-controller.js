@@ -1,22 +1,16 @@
-
 import mongoose from "mongoose";
 import userModel from "../../models/user-model.js";
 import Referral from "../../models/referral-model.js";
 import bcrypt from "bcryptjs";
+import { sendEmail } from "../../services/mail/mail-service.js";
+import { welcomeEmailTemplate } from "../../services/mail/templates/welcome-email.js";
 
 export const signup = async (req, res) => {
   let session;
 
   try {
-    const {
-      name,
-      email,
-      phone,
-      country,
-      username,
-      password,
-      referralCode,
-    } = req.body;
+    const { name, email, phone, country, username, password, referralCode } =
+      req.body;
 
     // 1. Validate required fields
     if (
@@ -129,11 +123,21 @@ export const signup = async (req, res) => {
               status: "pending",
             },
           ],
-          { session }
+          { session },
         );
       }
 
       createdUser = user;
+    });
+
+    // 9. Send welcome email after successful account creation
+    const welcomeEmail = welcomeEmailTemplate(createdUser.name);
+
+    await sendEmail({
+      to: createdUser.email,
+      subject: welcomeEmail.subject,
+      html: welcomeEmail.html,
+      text: welcomeEmail.text,
     });
 
     // 9. Return successful response
@@ -160,20 +164,19 @@ export const signup = async (req, res) => {
             applied: false,
           },
     });
-
   } catch (error) {
     console.error("Signup error:", error);
 
     if (error.code === 11000) {
       return res.status(409).json({
-        message: "An account with these details or referral code already exists.",
+        message:
+          "An account with these details or referral code already exists.",
       });
     }
 
     return res.status(500).json({
       message: "Internal server error",
     });
-
   } finally {
     if (session) {
       await session.endSession();

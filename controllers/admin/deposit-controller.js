@@ -1,10 +1,15 @@
-
 import mongoose from "mongoose";
 import Deposit from "../../models/deposit-model.js";
 import Wallet from "../../models/wallet-model.js";
 import Transaction from "../../models/transactions-model.js";
 import getCryptoPrice from "../../utils/get-crypto-price.js";
 import Referral from "../../models/referral-model.js";
+import userModel from "../../models/user-model.js";
+import { sendEmail } from "../../services/mail/mail-service.js";
+import {
+  depositApprovedEmail,
+  depositRejectedEmail,
+} from "../../services/mail/templates/deposit-email.js";
 
 const SUPPORTED_ASSETS = ["BTC", "ETH", "USDT", "BNB", "SOL"];
 
@@ -87,20 +92,19 @@ export const getAllDeposits = async (req, res) => {
       ];
     }
 
-    const [deposits, total, pending, approved, rejected] =
-      await Promise.all([
-        Deposit.find(filter)
-          .populate("user", "name email")
-          .sort({ createdAt: -1 })
-          .skip((currentPage - 1) * pageLimit)
-          .limit(pageLimit)
-          .lean(),
+    const [deposits, total, pending, approved, rejected] = await Promise.all([
+      Deposit.find(filter)
+        .populate("user", "name email")
+        .sort({ createdAt: -1 })
+        .skip((currentPage - 1) * pageLimit)
+        .limit(pageLimit)
+        .lean(),
 
-        Deposit.countDocuments(filter),
-        Deposit.countDocuments({ ...filter, status: "pending" }),
-        Deposit.countDocuments({ ...filter, status: "approved" }),
-        Deposit.countDocuments({ ...filter, status: "rejected" }),
-      ]);
+      Deposit.countDocuments(filter),
+      Deposit.countDocuments({ ...filter, status: "pending" }),
+      Deposit.countDocuments({ ...filter, status: "approved" }),
+      Deposit.countDocuments({ ...filter, status: "rejected" }),
+    ]);
 
     const pendingValue = await Deposit.aggregate([
       { $match: { ...filter, status: "pending" } },
@@ -266,14 +270,8 @@ export const approveDeposit = async (req, res) => {
     for (const supportedAsset of SUPPORTED_ASSETS) {
       const price = prices[supportedAsset];
 
-      if (
-        typeof price !== "number" ||
-        !Number.isFinite(price) ||
-        price <= 0
-      ) {
-        throw new Error(
-          `Invalid market price received for ${supportedAsset}.`
-        );
+      if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
+        throw new Error(`Invalid market price received for ${supportedAsset}.`);
       }
     }
 
@@ -302,12 +300,12 @@ export const approveDeposit = async (req, res) => {
         {
           returnDocument: "after",
           session,
-        }
+        },
       );
 
       if (!deposit) {
         const error = new Error(
-          "Deposit not found or it has already been reviewed."
+          "Deposit not found or it has already been reviewed.",
         );
         error.statusCode = 409;
         throw error;
@@ -319,10 +317,9 @@ export const approveDeposit = async (req, res) => {
       }).session(session);
 
       if (!wallet) {
-        const [newWallet] = await Wallet.create(
-          [{ user: deposit.user }],
-          { session }
-        );
+        const [newWallet] = await Wallet.create([{ user: deposit.user }], {
+          session,
+        });
 
         wallet = newWallet;
       }
@@ -341,15 +338,13 @@ export const approveDeposit = async (req, res) => {
         assetData.priceUSD = currentPrice;
 
         assetData.valueUSD = Number(
-          (assetData.balance * currentPrice).toFixed(2)
+          (assetData.balance * currentPrice).toFixed(2),
         );
 
         totalBalanceUSD += assetData.valueUSD;
       }
 
-      wallet.totalBalanceUSD = Number(
-        totalBalanceUSD.toFixed(2)
-      );
+      wallet.totalBalanceUSD = Number(totalBalanceUSD.toFixed(2));
 
       await wallet.save({ session });
 
@@ -379,7 +374,7 @@ export const approveDeposit = async (req, res) => {
             completedAt: new Date(),
           },
         ],
-        { session }
+        { session },
       );
 
       // 13. Look for a pending referral belonging to the depositor
@@ -390,12 +385,11 @@ export const approveDeposit = async (req, res) => {
 
       if (pendingReferral) {
         // Ensure this is the referred user's first approved deposit.
-        const previousApprovedDeposits =
-          await Deposit.countDocuments({
-            user: deposit.user,
-            status: "approved",
-            _id: { $ne: deposit._id },
-          }).session(session);
+        const previousApprovedDeposits = await Deposit.countDocuments({
+          user: deposit.user,
+          status: "approved",
+          _id: { $ne: deposit._id },
+        }).session(session);
 
         if (previousApprovedDeposits === 0) {
           // The reward is exactly 80 USDT.
@@ -403,7 +397,7 @@ export const approveDeposit = async (req, res) => {
 
           // Record the actual USD equivalent at the current USDT price.
           const rewardAmountUSD = Number(
-            (rewardAmount * prices.USDT).toFixed(2)
+            (rewardAmount * prices.USDT).toFixed(2),
           );
 
           // 14. Atomically claim the referral reward.
@@ -428,7 +422,7 @@ export const approveDeposit = async (req, res) => {
             {
               new: true,
               session,
-            }
+            },
           );
 
           if (claimedReferral) {
@@ -440,7 +434,7 @@ export const approveDeposit = async (req, res) => {
             if (!referrerWallet) {
               const [newReferrerWallet] = await Wallet.create(
                 [{ user: claimedReferral.referrer }],
-                { session }
+                { session },
               );
 
               referrerWallet = newReferrerWallet;
@@ -448,29 +442,27 @@ export const approveDeposit = async (req, res) => {
 
             // 16. Credit exactly 80 USDT
             referrerWallet.assets.USDT.balance =
-              (referrerWallet.assets.USDT.balance || 0) +
-              rewardAmount;
+              (referrerWallet.assets.USDT.balance || 0) + rewardAmount;
 
             // 17. Recalculate the referrer's wallet valuation
             let referrerTotalBalanceUSD = 0;
 
             for (const supportedAsset of SUPPORTED_ASSETS) {
-              const assetData =
-                referrerWallet.assets[supportedAsset];
+              const assetData = referrerWallet.assets[supportedAsset];
 
               const currentPrice = prices[supportedAsset];
 
               assetData.priceUSD = currentPrice;
 
               assetData.valueUSD = Number(
-                (assetData.balance * currentPrice).toFixed(2)
+                (assetData.balance * currentPrice).toFixed(2),
               );
 
               referrerTotalBalanceUSD += assetData.valueUSD;
             }
 
             referrerWallet.totalBalanceUSD = Number(
-              referrerTotalBalanceUSD.toFixed(2)
+              referrerTotalBalanceUSD.toFixed(2),
             );
 
             await referrerWallet.save({ session });
@@ -495,12 +487,11 @@ export const approveDeposit = async (req, res) => {
                   completedAt: new Date(),
                 },
               ],
-              { session }
+              { session },
             );
 
             // 19. Link the reward transaction to the referral
-            claimedReferral.rewardTransaction =
-              rewardTransaction._id;
+            claimedReferral.rewardTransaction = rewardTransaction._id;
 
             await claimedReferral.save({ session });
 
@@ -511,8 +502,7 @@ export const approveDeposit = async (req, res) => {
               amountUSD: rewardAmountUSD,
               referrer: claimedReferral.referrer,
               transactionId: rewardTransaction.transactionId,
-              walletBalanceUSD:
-                referrerWallet.totalBalanceUSD,
+              walletBalanceUSD: referrerWallet.totalBalanceUSD,
             };
           }
         }
@@ -520,6 +510,21 @@ export const approveDeposit = async (req, res) => {
 
       approvedDeposit = deposit;
     });
+
+    // Send approval notification after the transaction commits.
+    const depositUser = await userModel
+      .findById(approvedDeposit.user)
+      .select("name email")
+      .lean();
+
+    if (depositUser) {
+      const email = depositApprovedEmail(depositUser.name, approvedDeposit);
+
+      void sendEmail({
+        to: depositUser.email,
+        ...email,
+      });
+    }
 
     // 20. Successful response
     return res.status(200).json({
@@ -539,7 +544,6 @@ export const approveDeposit = async (req, res) => {
 
       marketPricesFetchedAt: fetchedAt,
     });
-
   } catch (error) {
     console.error("========== APPROVE DEPOSIT ERROR ==========");
     console.error({
@@ -554,14 +558,12 @@ export const approveDeposit = async (req, res) => {
       success: false,
       message: error.message || "Unable to approve deposit.",
     });
-
   } finally {
     if (session) {
       await session.endSession();
     }
   }
 };
-
 
 // Reject a deposit
 export const rejectDeposit = async (req, res) => {
@@ -599,13 +601,28 @@ export const rejectDeposit = async (req, res) => {
       },
       {
         returnDocument: "after",
-      }
+      },
     );
 
     if (!deposit) {
       return res.status(409).json({
         success: false,
         message: "Deposit not found or it has already been reviewed.",
+      });
+    }
+
+    // Send rejection notification after successful status update.
+    const depositUser = await userModel
+      .findById(deposit.user)
+      .select("name email")
+      .lean();
+
+    if (depositUser) {
+      const email = depositRejectedEmail(depositUser.name, deposit);
+
+      void sendEmail({
+        to: depositUser.email,
+        ...email,
       });
     }
 
