@@ -1,9 +1,17 @@
-
 import mongoose from "mongoose";
 import Withdrawal from "../../models/withdrawal-model.js";
 import Wallet from "../../models/wallet-model.js";
 import Transaction from "../../models/transactions-model.js";
 import getCryptoPrice from "../../utils/get-crypto-price.js";
+import userModel from "../../models/user-model.js";
+import { sendEmail } from "../../services/mail/mail-service.js";
+
+import {
+  withdrawalProcessingEmail,
+  withdrawalCompletedEmail,
+  withdrawalRejectedEmail,
+  withdrawalFailedEmail,
+} from "../../services/mail/templates/withdrawal-email.js";
 
 const SUPPORTED_ASSETS = ["BTC", "ETH", "USDT", "BNB", "SOL"];
 
@@ -21,15 +29,65 @@ const roundUSD = (value) => Number(Number(value).toFixed(2));
 
 const getAdminId = (req) => req.admin?.id;
 
+const sendWithdrawalStatusNotification = async (
+  withdrawalId,
+  emailTemplate,
+) => {
+  try {
+    const withdrawal = await Withdrawal.findOne({
+      withdrawalId,
+    }).lean();
+
+    if (!withdrawal) {
+      console.error("Withdrawal notification: withdrawal not found.");
+      return;
+    }
+
+    const user = await userModel
+      .findById(withdrawal.user)
+      .select("name email")
+      .lean();
+
+    if (!user?.email) {
+      console.error("Withdrawal notification: user email not found.");
+      return;
+    }
+
+    const emailData = {
+      withdrawalId: withdrawal.withdrawalId,
+      asset: withdrawal.asset,
+      network: withdrawal.network,
+      destinationAddress: withdrawal.destinationAddress,
+      amount: withdrawal.amount,
+      feeAmount: withdrawal.feeAmount,
+      netAmount: withdrawal.netAmount,
+      priceUSD: withdrawal.priceUSD,
+      amountUSD: withdrawal.amountUSD,
+      feeAmountUSD: withdrawal.feeAmountUSD,
+      netAmountUSD: withdrawal.netAmountUSD,
+      status: withdrawal.status,
+      txHash: withdrawal.txHash,
+      rejectionReason: withdrawal.rejectionReason,
+      failureReason: withdrawal.failureReason,
+    };
+
+    const email = emailTemplate(user.name, emailData);
+
+    void sendEmail({
+      to: user.email,
+      ...email,
+    });
+  } catch (error) {
+    // Email failure must not undo an already completed financial operation.
+    console.error("Withdrawal status email error:", error);
+  }
+};
+
 const validatePrices = (prices) => {
   for (const asset of SUPPORTED_ASSETS) {
     const price = prices?.[asset];
 
-    if (
-      typeof price !== "number" ||
-      !Number.isFinite(price) ||
-      price <= 0
-    ) {
+    if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
       throw new Error(`Invalid market price received for ${asset}.`);
     }
   }
@@ -43,8 +101,7 @@ const formatWithdrawal = (withdrawal) => ({
   email: withdrawal.user?.email || "",
 
   asset: withdrawal.asset,
-  network:
-    NETWORK_LABELS[withdrawal.network] || withdrawal.network,
+  network: NETWORK_LABELS[withdrawal.network] || withdrawal.network,
   networkCode: withdrawal.network,
 
   destinationAddress: withdrawal.destinationAddress,
@@ -86,10 +143,7 @@ export const getAllWithdrawals = async (req, res) => {
     } = req.query;
 
     const currentPage = Math.max(Number(page) || 1, 1);
-    const pageLimit = Math.min(
-      Math.max(Number(limit) || 10, 1),
-      100
-    );
+    const pageLimit = Math.min(Math.max(Number(limit) || 10, 1), 100);
 
     const filter = {};
 
@@ -284,12 +338,12 @@ export const processWithdrawal = async (req, res) => {
         {
           new: true,
           session,
-        }
+        },
       );
 
       if (!withdrawal) {
         const error = new Error(
-          "Withdrawal not found or it is no longer pending."
+          "Withdrawal not found or it is no longer pending.",
         );
         error.statusCode = 409;
         throw error;
@@ -313,12 +367,12 @@ export const processWithdrawal = async (req, res) => {
         {
           new: true,
           session,
-        }
+        },
       );
 
       if (!transaction) {
         const error = new Error(
-          "Matching withdrawal transaction was not found or is no longer pending."
+          "Matching withdrawal transaction was not found or is no longer pending.",
         );
         error.statusCode = 409;
         throw error;
@@ -326,6 +380,11 @@ export const processWithdrawal = async (req, res) => {
 
       processedWithdrawal = withdrawal;
     });
+
+    await sendWithdrawalStatusNotification(
+      processedWithdrawal.withdrawalId,
+      withdrawalProcessingEmail,
+    );
 
     return res.status(200).json({
       success: true,
@@ -350,7 +409,6 @@ export const processWithdrawal = async (req, res) => {
     }
   }
 };
-
 
 // Complete a processing withdrawal after the crypto has been sent.
 export const completeWithdrawal = async (req, res) => {
@@ -406,12 +464,12 @@ export const completeWithdrawal = async (req, res) => {
         {
           returnDocument: "after",
           session,
-        }
+        },
       );
 
       if (!withdrawal) {
         const error = new Error(
-          "Withdrawal not found, not processing, or already completed."
+          "Withdrawal not found, not processing, or already completed.",
         );
         error.statusCode = 409;
         throw error;
@@ -437,12 +495,12 @@ export const completeWithdrawal = async (req, res) => {
         {
           returnDocument: "after",
           session,
-        }
+        },
       );
 
       if (!transaction) {
         const error = new Error(
-          "The matching withdrawal transaction could not be found or is no longer pending."
+          "The matching withdrawal transaction could not be found or is no longer pending.",
         );
         error.statusCode = 409;
         throw error;
@@ -450,6 +508,11 @@ export const completeWithdrawal = async (req, res) => {
 
       completedWithdrawal = withdrawal;
     });
+
+    await sendWithdrawalStatusNotification(
+      completedWithdrawal.withdrawalId,
+      withdrawalCompletedEmail,
+    );
 
     return res.status(200).json({
       success: true,
@@ -467,8 +530,7 @@ export const completeWithdrawal = async (req, res) => {
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
-        message:
-          "This blockchain transaction hash has already been used.",
+        message: "This blockchain transaction hash has already been used.",
       });
     }
 
@@ -519,12 +581,12 @@ const refundWithdrawal = async ({
         {
           returnDocument: "after",
           session,
-        }
+        },
       );
 
       if (!withdrawal) {
         const error = new Error(
-          "Withdrawal not found or it is no longer eligible for a refund."
+          "Withdrawal not found or it is no longer eligible for a refund.",
         );
         error.statusCode = 409;
         throw error;
@@ -537,7 +599,7 @@ const refundWithdrawal = async ({
 
       if (!wallet) {
         const error = new Error(
-          "The user's wallet could not be found. Refund was not completed."
+          "The user's wallet could not be found. Refund was not completed.",
         );
         error.statusCode = 404;
         throw error;
@@ -548,14 +610,14 @@ const refundWithdrawal = async ({
 
       if (!assetData) {
         const error = new Error(
-          `The user's ${withdrawal.asset} wallet is unavailable.`
+          `The user's ${withdrawal.asset} wallet is unavailable.`,
         );
         error.statusCode = 400;
         throw error;
       }
 
       assetData.balance = roundCrypto(
-        (assetData.balance || 0) + withdrawal.amount
+        (assetData.balance || 0) + withdrawal.amount,
       );
 
       // Recalculate the wallet's USD valuation.
@@ -565,9 +627,7 @@ const refundWithdrawal = async ({
         const data = wallet.assets[asset];
 
         data.priceUSD = prices[asset];
-        data.valueUSD = roundUSD(
-          (data.balance || 0) * prices[asset]
-        );
+        data.valueUSD = roundUSD((data.balance || 0) * prices[asset]);
 
         totalBalanceUSD += data.valueUSD;
       }
@@ -578,43 +638,42 @@ const refundWithdrawal = async ({
 
       // Update the original transaction. Do not create another one.
 
-const transaction = await Transaction.findOneAndUpdate(
-  {
-    transactionId: withdrawal.withdrawalId,
-    type: "withdrawal",
-    status: allowedStatus,
-  },
-  {
-    $set: {
-      status: finalStatus,
-      description:
-        finalStatus === "rejected"
-          ? `Withdrawal rejected. Refund of ${withdrawal.amount} ${withdrawal.asset} returned to wallet. Reason: ${reason}`
-          : `Withdrawal failed. Refund of ${withdrawal.amount} ${withdrawal.asset} returned to wallet. Reason: ${reason}`,
-    },
-    $unset: {
-      txHash: 1,
-      completedAt: 1,
-    },
-  },
-  {
-    new: true,
-    session,
-  }
-);
-
-if (!transaction) {
-  const error = new Error(
-    "The matching withdrawal transaction could not be found or is no longer eligible for this action."
-  );
-  error.statusCode = 409;
-  throw error;
-}
-
+      const transaction = await Transaction.findOneAndUpdate(
+        {
+          transactionId: withdrawal.withdrawalId,
+          type: "withdrawal",
+          status: allowedStatus,
+        },
+        {
+          $set: {
+            status: finalStatus,
+            description:
+              finalStatus === "rejected"
+                ? `Withdrawal rejected. Refund of ${withdrawal.amount} ${withdrawal.asset} returned to wallet. Reason: ${reason}`
+                : `Withdrawal failed. Refund of ${withdrawal.amount} ${withdrawal.asset} returned to wallet. Reason: ${reason}`,
+          },
+          $unset: {
+            txHash: 1,
+            completedAt: 1,
+          },
+        },
+        {
+          new: true,
+          session,
+        },
+      );
 
       if (!transaction) {
         const error = new Error(
-          "The matching withdrawal transaction could not be found or is no longer pending."
+          "The matching withdrawal transaction could not be found or is no longer eligible for this action.",
+        );
+        error.statusCode = 409;
+        throw error;
+      }
+
+      if (!transaction) {
+        const error = new Error(
+          "The matching withdrawal transaction could not be found or is no longer pending.",
         );
         error.statusCode = 409;
         throw error;
@@ -672,6 +731,11 @@ export const rejectWithdrawal = async (req, res) => {
       reason,
     });
 
+    await sendWithdrawalStatusNotification(
+      result.withdrawalId,
+      withdrawalRejectedEmail,
+    );
+
     return res.status(200).json({
       success: true,
       message: "Withdrawal rejected and funds refunded successfully.",
@@ -723,6 +787,11 @@ export const failWithdrawal = async (req, res) => {
       finalStatus: "failed",
       reason,
     });
+
+    await sendWithdrawalStatusNotification(
+      result.withdrawalId,
+      withdrawalFailedEmail,
+    );
 
     return res.status(200).json({
       success: true,

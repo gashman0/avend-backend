@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 import { randomBytes } from "crypto";
 
@@ -7,6 +6,13 @@ import InvestmentPlan from "../../models/investment-plan-model.js";
 import Wallet from "../../models/wallet-model.js";
 import Transaction from "../../models/transactions-model.js";
 import getCryptoPrice from "../../utils/get-crypto-price.js";
+
+import userModel from "../../models/user-model.js";
+import { sendEmail } from "../../services/mail/mail-service.js";
+import {
+  investmentCreatedEmail,
+  adminNewInvestmentEmail,
+} from "../../services/mail/templates/investment-email.js";
 
 const SUPPORTED_ASSETS = ["BTC", "ETH", "USDT", "BNB", "SOL"];
 
@@ -65,7 +71,7 @@ export const createInvestment = async (req, res) => {
         prices[supportedAsset] <= 0
       ) {
         throw new Error(
-          `Unable to retrieve a valid market price for ${supportedAsset}.`
+          `Unable to retrieve a valid market price for ${supportedAsset}.`,
         );
       }
     }
@@ -74,9 +80,7 @@ export const createInvestment = async (req, res) => {
 
     // Calculate crypto quantity from the USD investment amount.
     // Twelve decimal places preserve small cryptocurrency quantities.
-    const cryptoAmount = Number(
-      (investmentAmount / priceUSD).toFixed(12)
-    );
+    const cryptoAmount = Number((investmentAmount / priceUSD).toFixed(12));
 
     if (!Number.isFinite(cryptoAmount) || cryptoAmount <= 0) {
       return res.status(400).json({
@@ -97,9 +101,7 @@ export const createInvestment = async (req, res) => {
       }).session(session);
 
       if (!plan) {
-        const error = new Error(
-          "This investment plan is unavailable."
-        );
+        const error = new Error("This investment plan is unavailable.");
         error.statusCode = 404;
         throw error;
       }
@@ -107,7 +109,7 @@ export const createInvestment = async (req, res) => {
       // Validate the amount against the plan limits.
       if (investmentAmount < plan.minInvestment) {
         const error = new Error(
-          `Minimum investment for this plan is $${plan.minInvestment}.`
+          `Minimum investment for this plan is $${plan.minInvestment}.`,
         );
         error.statusCode = 400;
         throw error;
@@ -115,7 +117,7 @@ export const createInvestment = async (req, res) => {
 
       if (investmentAmount > plan.maxInvestment) {
         const error = new Error(
-          `Maximum investment for this plan is $${plan.maxInvestment}.`
+          `Maximum investment for this plan is $${plan.maxInvestment}.`,
         );
         error.statusCode = 400;
         throw error;
@@ -136,7 +138,7 @@ export const createInvestment = async (req, res) => {
 
       if (!selectedAsset) {
         const error = new Error(
-          "The selected cryptocurrency is not available in your wallet."
+          "The selected cryptocurrency is not available in your wallet.",
         );
         error.statusCode = 400;
         throw error;
@@ -145,7 +147,7 @@ export const createInvestment = async (req, res) => {
       // Check the actual cryptocurrency quantity.
       if (selectedAsset.balance < cryptoAmount) {
         const error = new Error(
-          `Insufficient ${asset} balance. Please select another asset or enter a lower investment amount.`
+          `Insufficient ${asset} balance. Please select another asset or enter a lower investment amount.`,
         );
         error.statusCode = 400;
         throw error;
@@ -153,7 +155,7 @@ export const createInvestment = async (req, res) => {
 
       // Deduct the actual crypto quantity.
       selectedAsset.balance = Number(
-        (selectedAsset.balance - cryptoAmount).toFixed(12)
+        (selectedAsset.balance - cryptoAmount).toFixed(12),
       );
 
       // Refresh every asset's valuation using the same price snapshot.
@@ -166,7 +168,7 @@ export const createInvestment = async (req, res) => {
         assetData.priceUSD = currentPrice;
 
         assetData.valueUSD = Number(
-          (assetData.balance * currentPrice).toFixed(2)
+          (assetData.balance * currentPrice).toFixed(2),
         );
 
         totalBalanceUSD += assetData.valueUSD;
@@ -189,13 +191,10 @@ export const createInvestment = async (req, res) => {
       const startDate = new Date();
 
       const maturityDate = new Date(startDate);
-      maturityDate.setUTCDate(
-        maturityDate.getUTCDate() + plan.durationDays
-      );
+      maturityDate.setUTCDate(maturityDate.getUTCDate() + plan.durationDays);
 
       // Calculate daily ROI in USD.
-      const dailyRoi =
-        investmentAmount * (plan.dailyRoi / 100);
+      const dailyRoi = investmentAmount * (plan.dailyRoi / 100);
 
       // Calculate projected total ROI.
       const projectedRoi = dailyRoi * plan.durationDays;
@@ -219,7 +218,7 @@ export const createInvestment = async (req, res) => {
             status: "active",
           },
         ],
-        { session }
+        { session },
       );
 
       // Create transaction record.
@@ -238,7 +237,7 @@ export const createInvestment = async (req, res) => {
             completedAt: new Date(),
           },
         ],
-        { session }
+        { session },
       );
 
       result = {
@@ -250,6 +249,53 @@ export const createInvestment = async (req, res) => {
         marketPricesFetchedAt: fetchedAt,
       };
     });
+
+    // Send investment notifications after successful transaction commit.
+    const investmentUser = await userModel
+      .findById(userId)
+      .select("name email")
+      .lean();
+
+    if (investmentUser?.email) {
+      const investmentEmailData = {
+        investmentId: result.investment.investmentId,
+        planName: result.planName,
+        asset: result.investment.asset,
+        amount: result.investment.amount,
+        amountUSD: result.investment.amountUSD,
+        roiRate: result.investment.roiRate,
+        dailyRoi: result.dailyRoi,
+        projectedRoi: result.projectedRoi,
+        durationDays: result.investment.durationDays,
+        startDate: result.investment.startDate,
+        maturityDate: result.investment.maturityDate,
+        status: result.investment.status,
+      };
+
+      // Notify the investor.
+      const userEmail = investmentCreatedEmail(
+        investmentUser.name,
+        investmentEmailData,
+      );
+
+      void sendEmail({
+        to: investmentUser.email,
+        ...userEmail,
+      });
+
+      // Notify the administrator.
+      if (process.env.ADMIN_EMAIL) {
+        const adminEmail = adminNewInvestmentEmail(
+          investmentUser,
+          investmentEmailData,
+        );
+
+        void sendEmail({
+          to: process.env.ADMIN_EMAIL,
+          ...adminEmail,
+        });
+      }
+    }
 
     return res.status(201).json({
       success: true,
