@@ -27,7 +27,7 @@ export const adminForgotPassword = async (req, res) => {
       return res.status(200).json(response);
     }
 
-    const frontendUrl = process.env.FRONTEND_URL;
+    const frontendUrl = process.env.ADMIN_URL;
 
     if (!frontendUrl) {
       console.error("FRONTEND_URL is not configured");
