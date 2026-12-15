@@ -1,7 +1,7 @@
 import express from "express";
 import { protectAdmin } from "../../middleware/ProtectAdmin.js";
 import { adminLogin } from "../../controllers/admin-auth/admin-login-controller.js";
-import { adminRefresh } from "../../controllers/admin-auth/admin-reshresh-controller.js";
+import { adminRefresh } from "../../controllers/admin-auth/admin-refresh-controller.js";
 import { adminLogout } from "../../controllers/admin-auth/admin-logout-controller.js";
 import { getAdmin } from "../../controllers/admin-auth/admin.js";
 import { getAllDeposits, getDepositById, approveDeposit, rejectDeposit } from "../../controllers/admin/deposit-controller.js";
@@ -12,7 +12,9 @@ import { getAllTransactions } from "../../controllers/admin/transactions-control
 import { getAdminInvestments } from "../../controllers/admin/investments-controller.js";
 import { getAllInvestmentPlans, createInvestmentPlan, updateInvestmentPlan, updateInvestmentPlanStatus, deleteInvestmentPlan } from "../../controllers/admin/investment-plan-controller.js";
 import { getAllReferrals, getReferralById } from "../../controllers/admin/referrals-controller.js";
-
+import { adminForgotPassword } from "../../controllers/admin-auth/admin-forgot-password-controller.js";
+import { forgotPasswordLimiter } from "../../middleware/auth-rate-limit.js";
+import { adminResetPassword } from "../../controllers/admin-auth/admin-reset-password-controller.js";
 
 
 const adminAuthRouter = express.Router();
@@ -20,6 +22,9 @@ const adminAuthRouter = express.Router();
 adminAuthRouter.post('/login', adminLogin);
 adminAuthRouter.post('/refresh', adminRefresh);
 adminAuthRouter.post('/logout', adminLogout);
+
+adminAuthRouter.post('/forgot-password', forgotPasswordLimiter, adminForgotPassword);
+adminAuthRouter.post('/reset-password/:token', adminResetPassword);
 
 adminAuthRouter.get('/me', protectAdmin, getAdmin);
 
