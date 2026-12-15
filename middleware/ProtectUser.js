@@ -1,21 +1,53 @@
-import jwt from 'jsonwebtoken'
 
-export const protectUser = (req, res, next) => {
-    const token = req.cookies.accessToken;
+import jwt from "jsonwebtoken";
+import userModel from "../models/user-model.js";
 
-    if(!token) {
-        return res.status(401).json({
-            message: "Not authorized"
-        });
+export const protectUser = async (req, res, next) => {
+  const token = req.cookies.accessToken;
+
+  if (!token) {
+    return res.status(401).json({
+      message: "Not authorized",
+    });
+  }
+
+  let decoded;
+
+  try {
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
+  } catch (error) {
+    return res.status(401).json({
+      message: "Token expired or invalid",
+    });
+  }
+
+  try {
+    const user = await userModel
+      .findById(decoded.id)
+      .select("tokenVersion");
+
+    if (!user) {
+      return res.status(401).json({
+        message: "Not authorized",
+      });
     }
 
-    try {
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const currentTokenVersion = user.tokenVersion ?? 0;
+    const tokenVersion = decoded.tokenVersion ?? 0;
 
-        req.user = decoded;
-        next();
-    } catch (error) {
-        console.log("JWT verify error:", error);
-        res.status(401).json({message: "Token expired"});
+    if (tokenVersion !== currentTokenVersion) {
+      return res.status(401).json({
+        message: "Session expired. Please log in again.",
+      });
     }
-}
+
+    req.user = decoded;
+    next();
+  } catch (error) {
+    console.error("Protect user middleware error:", error);
+
+    return res.status(500).json({
+      message: "Internal server error",
+    });
+  }
+};
