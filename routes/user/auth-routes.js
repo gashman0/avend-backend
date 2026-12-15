@@ -1,5 +1,6 @@
 import express from "express";
 import { protectUser } from "../../middleware/ProtectUser.js";
+import { forgotPasswordLimiter } from "../../middleware/auth-rate-limit.js";
 import { signup } from "../../controllers/user-auth/signup-controller.js";
 import { login } from "../../controllers/user-auth/login-controller.js";
 import { refresh } from "../../controllers/user-auth/refresh-controller.js";
@@ -16,6 +17,8 @@ import { uploadDepositScreenshot, validateDepositScreenshot } from "../../middle
 import { createInvestment } from "../../controllers/user/create-investment-controller.js";
 import { getReferralDashboard } from "../../controllers/user/referral-controller.js";
 import { requestWithdrawal } from "../../controllers/user/withdrawal-controller.js";
+import { forgotPassword } from "../../controllers/user-auth/forgot-password-controller.js";
+import { resetPassword } from "../../controllers/user-auth/reset-password-controller.js";
 
 
 const authRouter = express.Router();
@@ -24,6 +27,9 @@ authRouter.post('/signup', signup);
 authRouter.post('/login', login);
 authRouter.post('/refresh', refresh);
 authRouter.post('/logout', logout);
+
+authRouter.post("/forgot-password", forgotPasswordLimiter, forgotPassword);
+authRouter.post("/reset-password/:token", resetPassword);
 
 
 authRouter.get('/me', protectUser, getMe);

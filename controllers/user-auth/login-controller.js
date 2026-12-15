@@ -16,7 +16,6 @@ export const login = async (req, res) => {
 
     const normalizedIdentifier = identifier.trim();
 
-    // Find account using either email or username
     const user = await userModel.findOne({
       $or: [
         { email: normalizedIdentifier.toLowerCase() },
@@ -30,7 +29,6 @@ export const login = async (req, res) => {
       });
     }
 
-    // Verify password
     const isMatch = await bcrypt.compare(password, user.password);
 
     if (!isMatch) {
@@ -39,21 +37,20 @@ export const login = async (req, res) => {
       });
     }
 
-    // Create access token
+    const tokenVersion = user.tokenVersion ?? 0;
+
     const accessToken = jwt.sign(
-      { id: user._id },
+      { id: user._id, tokenVersion },
       process.env.JWT_SECRET,
       { expiresIn: "30m" }
     );
 
-    // Create refresh token
     const refreshToken = jwt.sign(
-      { id: user._id },
+      { id: user._id, tokenVersion },
       process.env.REFRESH_SECRET,
       { expiresIn: "1d" }
     );
 
-    // Set HttpOnly cookies
     res.cookie("accessToken", accessToken, {
       ...cookieOptions,
       maxAge: 1000 * 60 * 30,
