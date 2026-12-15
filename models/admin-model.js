@@ -1,26 +1,42 @@
 import mongoose from "mongoose";
 
 const adminSchema = new mongoose.Schema(
-    {
-        name: {
-            type: String,
-            required: true,
-            trim: true,
-        },
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
 
-        email: {
-            type: String,
-            required: true,
-            unique: true,
-            lowercase: true,
-            trim: true,
-        },
+    email: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+    },
 
-        password: {
-            type: String,
-            required: true,
-        }
-    }, {timestamps: true,}
+    password: {
+      type: String,
+      required: true,
+    },
+
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+
+    resetPasswordToken: {
+      type: String,
+      default: null,
+    },
+
+    resetPasswordExpires: {
+      type: Date,
+      default: null,
+    },
+  },
+  { timestamps: true },
 );
 
-export default mongoose.model("Admin", adminSchema)
+export default mongoose.model("Admin", adminSchema);

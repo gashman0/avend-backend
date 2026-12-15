@@ -1,9 +1,8 @@
-import jwt from "jsonwebtoken";
 
-export const protectAdmin = (req, res, next) => {
-  console.log("========== ADMIN MIDDLEWARE HIT ==========");
-  console.log("Request URL:", req.originalUrl);
-  console.log("Request method:", req.method);
+import jwt from "jsonwebtoken";
+import adminModel from "../models/admin-model.js";
+
+export const protectAdmin = async (req, res, next) => {
   const token = req.cookies.adminAccessToken;
 
   if (!token) {
@@ -12,13 +11,44 @@ export const protectAdmin = (req, res, next) => {
     });
   }
 
+  let decoded;
+
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
+  } catch (error) {
+    return res.status(401).json({
+      message: "Admin token expired or invalid",
+    });
+  }
+
+  try {
+    const admin = await adminModel
+      .findById(decoded.id)
+      .select("tokenVersion");
+
+    if (!admin) {
+      return res.status(401).json({
+        message: "Not authorized admin",
+      });
+    }
+
+    const currentTokenVersion = admin.tokenVersion ?? 0;
+    const tokenVersion = decoded.tokenVersion ?? 0;
+
+    if (tokenVersion !== currentTokenVersion) {
+      return res.status(401).json({
+        message: "Admin session expired. Please log in again.",
+      });
+    }
 
     req.admin = decoded;
     next();
+
   } catch (error) {
-    console.log("Jwt verify error:", error);
-    res.status(401).json({ message: "Token expired" });
+    console.error("Protect admin middleware error:", error);
+
+    return res.status(500).json({
+      message: "Internal server error",
+    });
   }
 };
