@@ -40,7 +40,7 @@ authRouter.post("/reset-password/:token", resetPassword);
 authRouter.get("/me", protectUser, getMe);
 authRouter.get("/dashboard", protectUser, getDashboardSummary);
 authRouter.get("/wallet", protectUser, getWallet);
-authRouter.get("/investment-plans", protectUser, getInvestmentPlans);
+authRouter.get("/investment-plans", getInvestmentPlans);
 authRouter.get("/investments", protectUser, getUserInvestments);
 authRouter.get(
   "/investments/:investmentId",
