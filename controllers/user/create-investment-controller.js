@@ -75,7 +75,6 @@ export const createInvestment = async (req, res) => {
         );
       }
     }
-
     const priceUSD = prices[asset];
 
     // Calculate crypto quantity from the USD investment amount.
@@ -190,14 +189,24 @@ export const createInvestment = async (req, res) => {
 
       const startDate = new Date();
 
-      const maturityDate = new Date(startDate);
-      maturityDate.setUTCDate(maturityDate.getUTCDate() + plan.durationDays);
+      const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
-      // Calculate daily ROI in USD.
-      const dailyRoi = investmentAmount * (plan.dailyRoi / 100);
+      const maturityDate = new Date(
+        startDate.getTime() + plan.durationDays * DAY_IN_MS,
+      );
 
-      // Calculate projected total ROI.
-      const projectedRoi = dailyRoi * plan.durationDays;
+      // Calculate the daily ROI for display purposes.
+      const dailyRoi = Number(
+        (investmentAmount * (plan.dailyRoi / 100)).toFixed(2),
+      );
+
+      // Calculate total expected ROI directly from the original principal.
+      // This is the authoritative ROI amount used by the accrual service.
+      const expectedROI = Number(
+        (investmentAmount * (plan.dailyRoi / 100) * plan.durationDays).toFixed(
+          2,
+        ),
+      );
 
       // Create investment record.
       const [investment] = await Investment.create(
@@ -211,10 +220,27 @@ export const createInvestment = async (req, res) => {
             amountUSD: investmentAmount,
             priceUSD,
             roiRate: plan.dailyRoi,
+
+            // Fixed expected ROI for the entire investment duration.
+            expectedROI,
+
+            // Accumulated and paid ROI start at zero.
             roiEarned: 0,
+            roiPaid: 0,
+            roiPaidAmount: 0,
+
+            // No daily accrual has occurred yet.
+            accruedDays: 0,
+            lastAccrualDate: null,
+
+            // Principal has not been returned.
+            principalReturned: false,
+
             durationDays: plan.durationDays,
             startDate,
             maturityDate,
+
+            roiScheduleVersion: 1,
             status: "active",
           },
         ],
@@ -244,7 +270,8 @@ export const createInvestment = async (req, res) => {
         investment,
         planName: plan.name,
         dailyRoi,
-        projectedRoi,
+        projectedRoi: expectedROI,
+        expectedROI,
         availableBalance: wallet.totalBalanceUSD,
         marketPricesFetchedAt: fetchedAt,
       };
@@ -310,6 +337,7 @@ export const createInvestment = async (req, res) => {
         priceUSD: result.investment.priceUSD,
         roiRate: result.investment.roiRate,
         dailyRoi: result.dailyRoi,
+        expectedROI: result.investment.expectedROI,
         projectedRoi: result.projectedRoi,
         durationDays: result.investment.durationDays,
         startDate: result.investment.startDate,
