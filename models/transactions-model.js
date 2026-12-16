@@ -72,6 +72,14 @@ const transactionSchema = new mongoose.Schema(
       ref: "Investment",
     },
 
+    // Unique reference for investment settlement transactions.
+    settlementKey: {
+      type: String,
+      unique: true,
+      sparse: true,
+      trim: true,
+    },
+
     description: {
       type: String,
       trim: true,
@@ -99,7 +107,7 @@ transactionSchema.index(
     partialFilterExpression: {
       referral: { $type: "objectId" },
     },
-  }
+  },
 );
 transactionSchema.index({ user: 1, createdAt: -1 });
 transactionSchema.index({ user: 1, type: 1, status: 1 });

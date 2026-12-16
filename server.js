@@ -3,6 +3,7 @@ import "dotenv/config";
 import app from "./app.js";
 import connectDB from "./config/db.js";
 import startWalletPriceUpdateJob from "./utils/wallet-price-update-job.js";
+import startInvestmentProcessingJob from "./utils/investment-processing-job.js";
 
 const port = process.env.PORT || 5002;
 
@@ -12,9 +13,8 @@ const startServer = async () => {
     await connectDB();
 
     // Start automatic wallet price updates
-    // Uncomment this after the investment controller deducts
-    // the actual crypto quantity from the selected asset.
     startWalletPriceUpdateJob();
+    startInvestmentProcessingJob();
 
     app.listen(port, () => {
       console.log(`Server is running fine on port: ${port}`);

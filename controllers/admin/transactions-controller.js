@@ -37,7 +37,7 @@ export const getAllTransactions = async (req, res) => {
     const skip = (page - 1) * limit;
 
     // Search and filters
-    const search = req.query.search?.trim() || "";
+    const search = String(req.query.search || "").trim();
     const type = req.query.type || "All";
     const status = req.query.status || "All";
     const asset = req.query.asset || "All";
@@ -46,21 +46,21 @@ export const getAllTransactions = async (req, res) => {
     if (type !== "All" && !transactionTypes.includes(type)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid transaction type",
+        message: "Invalid transaction type.",
       });
     }
 
     if (status !== "All" && !transactionStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid transaction status",
+        message: "Invalid transaction status.",
       });
     }
 
     if (asset !== "All" && !transactionAssets.includes(asset)) {
       return res.status(400).json({
         success: false,
-        message: "Invalid transaction asset",
+        message: "Invalid transaction asset.",
       });
     }
 
@@ -78,7 +78,7 @@ export const getAllTransactions = async (req, res) => {
       transactionFilter.asset = asset;
     }
 
-    // Search transaction fields and investor details
+    // Search transaction fields and investor details.
     if (search) {
       const searchRegex = new RegExp(escapeRegex(search), "i");
 
@@ -105,15 +105,19 @@ export const getAllTransactions = async (req, res) => {
       transactionFilter.$or = searchConditions;
     }
 
-    // Fetch transactions, counts and statistics
+    // Fetch transactions, counts, and statistics.
     const [
       transactions,
       filteredTotal,
       statisticsResult,
-      totalTransactions,
     ] = await Promise.all([
       Transaction.find(transactionFilter)
         .populate("user", "name email username")
+        .populate(
+          "investment",
+          "investmentId asset amount amountUSD status"
+        )
+        .populate("referral", "referralCode bonusAmount status")
         .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limit)
@@ -170,6 +174,7 @@ export const getAllTransactions = async (req, res) => {
               },
             },
 
+            // All completed internal credits.
             completedInternalCreditsUSD: {
               $sum: {
                 $cond: [
@@ -189,11 +194,73 @@ export const getAllTransactions = async (req, res) => {
                 ],
               },
             },
+
+            // ROI actually paid to investors.
+            completedRoiPaidUSD: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$type", "roi"] },
+                      { $eq: ["$status", "completed"] },
+                    ],
+                  },
+                  "$amountUSD",
+                  0,
+                ],
+              },
+            },
+
+            // Principal returned at investment maturity.
+            completedPrincipalReturnsUSD: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$type", "principal_return"] },
+                      { $eq: ["$status", "completed"] },
+                    ],
+                  },
+                  "$amountUSD",
+                  0,
+                ],
+              },
+            },
+
+            // Referral bonuses actually credited.
+            completedReferralRewardsUSD: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$type", "referral_reward"] },
+                      { $eq: ["$status", "completed"] },
+                    ],
+                  },
+                  "$amountUSD",
+                  0,
+                ],
+              },
+            },
+
+            // Total completed investment purchases.
+            completedInvestmentPurchasesUSD: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ["$type", "investment"] },
+                      { $eq: ["$status", "completed"] },
+                    ],
+                  },
+                  "$amountUSD",
+                  0,
+                ],
+              },
+            },
           },
         },
       ]),
-
-      Transaction.countDocuments(),
     ]);
 
     const statistics = statisticsResult[0] || {
@@ -202,9 +269,13 @@ export const getAllTransactions = async (req, res) => {
       completedDepositsUSD: 0,
       completedWithdrawalsUSD: 0,
       completedInternalCreditsUSD: 0,
+      completedRoiPaidUSD: 0,
+      completedPrincipalReturnsUSD: 0,
+      completedReferralRewardsUSD: 0,
+      completedInvestmentPurchasesUSD: 0,
     };
 
-    // Format transactions for the admin frontend
+    // Format transactions for the admin frontend.
     const formattedTransactions = transactions.map((transaction) => ({
       id: transaction._id.toString(),
       transactionId: transaction.transactionId,
@@ -219,6 +290,7 @@ export const getAllTransactions = async (req, res) => {
         : null,
 
       type: transaction.type,
+
       asset: transaction.asset || null,
       amount: transaction.amount ?? 0,
       amountUSD: transaction.amountUSD,
@@ -226,10 +298,34 @@ export const getAllTransactions = async (req, res) => {
       network: transaction.network || "",
       txHash: transaction.txHash || "",
 
+      // Related investment details.
+      investment: transaction.investment
+        ? {
+            id: transaction.investment._id.toString(),
+            investmentId: transaction.investment.investmentId,
+            asset: transaction.investment.asset,
+            amount: transaction.investment.amount,
+            amountUSD: transaction.investment.amountUSD,
+            status: transaction.investment.status,
+          }
+        : null,
+
+      // Related referral details.
+      referral: transaction.referral
+        ? {
+            id: transaction.referral._id.toString(),
+            referralCode: transaction.referral.referralCode,
+            bonusAmount: transaction.referral.bonusAmount,
+            status: transaction.referral.status,
+          }
+        : null,
+
+      settlementKey: transaction.settlementKey || null,
+
       status: transaction.status,
       description: transaction.description || "",
 
-      completedAt: transaction.completedAt,
+      completedAt: transaction.completedAt || null,
       createdAt: transaction.createdAt,
       updatedAt: transaction.updatedAt,
     }));
@@ -240,10 +336,24 @@ export const getAllTransactions = async (req, res) => {
       statistics: {
         totalTransactions: statistics.totalTransactions,
         pendingTransactions: statistics.pendingTransactions,
+
         completedDepositsUSD: statistics.completedDepositsUSD,
         completedWithdrawalsUSD: statistics.completedWithdrawalsUSD,
+
         completedInternalCreditsUSD:
           statistics.completedInternalCreditsUSD,
+
+        completedRoiPaidUSD:
+          statistics.completedRoiPaidUSD,
+
+        completedPrincipalReturnsUSD:
+          statistics.completedPrincipalReturnsUSD,
+
+        completedReferralRewardsUSD:
+          statistics.completedReferralRewardsUSD,
+
+        completedInvestmentPurchasesUSD:
+          statistics.completedInvestmentPurchasesUSD,
       },
 
       pagination: {
@@ -262,7 +372,7 @@ export const getAllTransactions = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Unable to retrieve transactions",
+      message: "Unable to retrieve transactions.",
     });
   }
 };
