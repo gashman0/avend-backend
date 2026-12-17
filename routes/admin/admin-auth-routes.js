@@ -15,6 +15,7 @@ import { getAllReferrals, getReferralById } from "../../controllers/admin/referr
 import { adminForgotPassword } from "../../controllers/admin-auth/admin-forgot-password-controller.js";
 import { forgotPasswordLimiter } from "../../middleware/auth-rate-limit.js";
 import { adminResetPassword } from "../../controllers/admin-auth/admin-reset-password-controller.js";
+import { getAllDepositWallets, createDepositWallet, updateDepositWallet, updateDepositWalletStatus, deleteDepositWallet } from "../../controllers/admin/deposit-wallet-controller.js";
 
 
 const adminAuthRouter = express.Router();
@@ -57,6 +58,13 @@ adminAuthRouter.delete("/investment-plans/:id", protectAdmin, deleteInvestmentPl
 // Referral management
 adminAuthRouter.get("/referrals", protectAdmin, getAllReferrals);
 adminAuthRouter.get("/referrals/:id", protectAdmin, getReferralById);
+
+// Deposit wallet management
+adminAuthRouter.get("/deposit-wallets", protectAdmin, getAllDepositWallets);
+adminAuthRouter.post("/deposit-wallets", protectAdmin, createDepositWallet);
+adminAuthRouter.patch("/deposit-wallets/:id", protectAdmin, updateDepositWallet);
+adminAuthRouter.patch("/deposit-wallets/:id/status", protectAdmin, updateDepositWalletStatus);
+adminAuthRouter.delete("/deposit-wallets/:id", protectAdmin, deleteDepositWallet); 
 
 
 
